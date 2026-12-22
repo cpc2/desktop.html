@@ -1,5 +1,7 @@
 namespace DesktopHtml.Core.Monitors;
 
+public enum MonitorLayoutChange { Incomplete, Unchanged, Changed }
+
 public sealed record DesktopRectangle(int Left, int Top, int Width, int Height)
 {
     public int Right => Left + Width;

@@ -1,5 +1,3 @@
-using System.IO;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using DesktopHtml.Core;
 using DesktopHtml.Core.Backups;
@@ -7,27 +5,16 @@ using DesktopHtml.Core.Configuration;
 using DesktopHtml.Core.Ipc;
 using DesktopHtml.Core.Logging;
 using DesktopHtml.Core.Monitors;
+using DesktopHtml.Core.Placement;
+using DesktopHtml.Core.Serialization;
 using DesktopHtml.Core.Skins;
 using DesktopHtml.Core.Startup;
 
 namespace DesktopHtml.App;
 
-public sealed record SkinDevResult(
-    bool Installed,
-    bool Activated,
-    bool Reloaded,
-    string? SkinId,
-    string? Entry,
-    SkinValidationResult Validation,
-    RuntimeCommandResponse? ReloadResponse);
-
 public static class CliRunner
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
-    };
+    private static readonly TimeSpan HostTimeout = TimeSpan.FromSeconds(5);
 
     public static async Task<int> RunAsync(string[] args, AppPaths paths, ConfigService configService)
     {
@@ -36,7 +23,7 @@ public static class CliRunner
         {
             var exitCode = args switch
             {
-                ["--version"] or ["version"] => WriteVersion(),
+            ["--version"] or ["version"] => WriteVersion(),
                 ["status", .. var rest] => await WriteStatusAsync(rest, paths, configService),
                 ["skin", "list", .. var rest] => await ListSkinsAsync(rest, paths),
                 ["skin", "validate", var folder, .. var rest] => await ValidateSkinAsync(folder, rest),
@@ -45,6 +32,9 @@ public static class CliRunner
                 ["skin", "dev", var folder, .. var rest] => await DevSkinAsync(folder, rest, paths, configService),
                 ["skin", "install", var folder, .. var rest] => await InstallSkinAsync(folder, rest, paths),
                 ["skin", "activate", var skinId, .. var rest] => await ActivateSkinAsync(skinId, rest, paths, configService),
+                ["skin", "eval", var script, .. var rest] => await EvaluateAsync(script, rest),
+                ["skin", "screenshot", .. var rest] => await ScreenshotAsync(rest),
+                ["skin", "console", .. var rest] => await ShowConsoleAsync(rest),
                 ["skin", "reload", .. var rest] => await SendRuntimeCommandAsync("reloadSkin", rest),
                 ["monitor", "list", .. var rest] => ListMonitors(rest),
                 ["monitor", "assign", var monitorId, var skinId, .. var rest] => await AssignMonitorAsync(monitorId, skinId, rest, paths, configService),
@@ -57,6 +47,7 @@ public static class CliRunner
                 ["monitor", "span", var skinId, .. var rest] => await SetSpanningAsync(skinId, rest, paths, configService),
                 ["placement", "diagnostics", .. var rest] => await PlacementDiagnosticsAsync(rest, paths, configService),
                 ["placement", "reapply", .. var rest] => await SendRuntimeCommandAsync("placementReapply", rest),
+                ["perf", .. var rest] => await MeasureAsync(rest),
                 ["logs", .. var rest] => ShowLogs(rest, paths),
                 ["ping", .. var rest] => await SendRuntimeCommandAsync("ping", rest),
                 ["open-settings", .. var rest] => await SendRuntimeCommandAsync("openSettings", rest),
@@ -78,20 +69,14 @@ public static class CliRunner
                 _ => WriteError($"Unknown command: {string.Join(' ', args)}", 2)
             };
 
-            await logService.InfoAsync("cli", "CLI command completed.", new
-            {
-                command = string.Join(' ', args),
-                exitCode
-            });
+            await logService.InfoAsync("cli", "CLI command completed.", Json.Obj(
+                ("command", string.Join(' ', args)), ("exitCode", exitCode)));
             return exitCode;
         }
         catch (Exception ex)
         {
-            await logService.ErrorAsync("cli", "CLI command failed.", new
-            {
-                command = string.Join(' ', args),
-                error = ex.Message
-            });
+            await logService.ErrorAsync("cli", "CLI command failed.", Json.Obj(
+                ("command", string.Join(' ', args)), ("error", ex.Message)));
             return WriteError(ex.Message, 1);
         }
     }
@@ -118,25 +103,23 @@ public static class CliRunner
             activeSkinError = ex.Message;
         }
 
-        var status = new
-        {
-            version = AppVersion.Current,
-            appDataRoot = paths.Root,
-            configFile = paths.ConfigFile,
-            safeMode = config.App.SafeMode,
-            placementMode = config.Desktop.PlacementMode,
-            activeMode = config.Skins.ActiveMode,
-            activeSkinId = config.Skins.ActiveSkinId,
-            activeSkinEntry = config.Skins.Entry,
-            activeSkinPath = activeSkin?.Directory,
-            monitorAssignments = config.Skins.PerMonitor,
-            spanning = config.Skins.Spanning,
-            activeSkinError
-        };
+        var status = Json.Obj(
+            ("version", AppVersion.Current),
+            ("appDataRoot", paths.Root),
+            ("configFile", paths.ConfigFile),
+            ("safeMode", config.App.SafeMode),
+            ("placementMode", config.Desktop.PlacementMode),
+            ("activeMode", config.Skins.ActiveMode),
+            ("activeSkinId", config.Skins.ActiveSkinId),
+            ("activeSkinEntry", config.Skins.Entry),
+            ("activeSkinPath", activeSkin?.Directory),
+            ("monitorAssignments", config.Skins.PerMonitor),
+            ("spanning", config.Skins.Spanning),
+            ("activeSkinError", activeSkinError));
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(status, JsonOptions));
+            Console.WriteLine(Json.Serialize(status, indented: true));
         }
         else
         {
@@ -164,7 +147,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(skins, JsonOptions));
+            Console.WriteLine(Json.Serialize(skins, indented: true));
         }
         else
         {
@@ -188,10 +171,10 @@ public static class CliRunner
         new SkinStore(paths).SetActiveMode(config, mode);
         await SaveConfigWithBackupAsync(paths, configService, config, "monitor-mode", hadConfig);
 
-        var result = new { activeMode = config.Skins.ActiveMode };
+        var result = Json.Obj(("activeMode", config.Skins.ActiveMode));
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -216,17 +199,15 @@ public static class CliRunner
         await skinStore.AssignSpanningAsync(config, skinId, entry, monitors);
         await SaveConfigWithBackupAsync(paths, configService, config, "monitor-span", hadConfig);
 
-        var result = new
-        {
-            activeMode = config.Skins.ActiveMode,
-            skinId = config.Skins.Spanning.SkinId,
-            entry = config.Skins.Spanning.Entry,
-            monitors = config.Skins.Spanning.Monitors
-        };
+        var result = Json.Obj(
+            ("activeMode", config.Skins.ActiveMode),
+            ("skinId", config.Skins.Spanning.SkinId),
+            ("entry", config.Skins.Spanning.Entry),
+            ("monitors", config.Skins.Spanning.Monitors));
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -254,18 +235,16 @@ public static class CliRunner
         await SaveConfigWithBackupAsync(paths, configService, config, "monitor-assign", hadConfig);
 
         var assignment = config.Skins.PerMonitor[monitorId];
-        var result = new
-        {
-            assigned = true,
-            activeMode = config.Skins.ActiveMode,
-            monitorId,
-            skinId = assignment.SkinId,
-            entry = assignment.Entry
-        };
+        var result = Json.Obj(
+            ("assigned", true),
+            ("activeMode", config.Skins.ActiveMode),
+            ("monitorId", monitorId),
+            ("skinId", assignment.SkinId),
+            ("entry", assignment.Entry));
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -286,16 +265,14 @@ public static class CliRunner
         new SkinStore(paths).ClearMonitorAssignment(config, monitorId);
         await SaveConfigWithBackupAsync(paths, configService, config, "monitor-clear", hadConfig);
 
-        var result = new
-        {
-            cleared = true,
-            activeMode = config.Skins.ActiveMode,
-            monitorId
-        };
+        var result = Json.Obj(
+            ("cleared", true),
+            ("activeMode", config.Skins.ActiveMode),
+            ("monitorId", monitorId));
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -312,7 +289,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else if (result.IsValid && result.Manifest is not null)
         {
@@ -396,13 +373,11 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                packed = true,
-                id = manifest.Id,
-                version = manifest.Version,
-                outputPath
-            }, JsonOptions));
+            Console.WriteLine(Json.Serialize(Json.Obj(
+            ("packed", true),
+            ("id", manifest.Id),
+            ("version", manifest.Version),
+            ("outputPath", outputPath)), indented: true));
         }
         else
         {
@@ -423,7 +398,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -447,7 +422,7 @@ public static class CliRunner
         var watch = args.Contains("--watch");
         var entry = GetOptionValue(args, "--entry");
         var strict = !args.Contains("--no-strict");
-        var result = await SyncDevSkinAsync(folder, entry, strict, paths, configService);
+        var result = await SyncDevSkinAsync(folder, entry, strict, paths, configService, isFirstSync: true);
         WriteDevResult(result, args.Contains("--json"));
 
         if (!watch)
@@ -500,7 +475,7 @@ public static class CliRunner
                     await changed.WaitAsync(stop.Token);
                 }
 
-                result = await SyncDevSkinAsync(folder, entry, strict, paths, configService);
+                result = await SyncDevSkinAsync(folder, entry, strict, paths, configService, isFirstSync: false);
                 WriteDevResult(result, args.Contains("--json"));
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -521,7 +496,8 @@ public static class CliRunner
         string? entry,
         bool strict,
         AppPaths paths,
-        ConfigService configService)
+        ConfigService configService,
+        bool isFirstSync)
     {
         var validation = await new SkinValidator().ValidateAsync(folder, strict);
         if (!validation.IsValid || validation.Manifest is null)
@@ -529,29 +505,21 @@ public static class CliRunner
             return new SkinDevResult(false, false, false, null, entry, validation, null);
         }
 
-        var store = new SkinStore(paths, backupService: new BackupService(paths, AppVersion.Current));
+        // One backup of what was there before this session; a copy per save would fill the disk.
+        var store = new SkinStore(paths, backupService: isFirstSync ? new BackupService(paths, AppVersion.Current) : null);
         var manifest = await store.InstallAsync(folder, overwrite: true);
-        var hadConfig = File.Exists(paths.ConfigFile);
         var config = await configService.LoadOrCreateAsync();
-        await store.ActivateAsync(config, manifest.Id, entry);
-        await SaveConfigWithBackupAsync(paths, configService, config, "skin-dev", hadConfig);
-
-        RuntimeCommandResponse? reloadResponse = null;
-        var reloaded = false;
-        try
+        if (isFirstSync)
         {
-            reloadResponse = await new RuntimeIpcClient().SendAsync("reloadSkin", timeout: TimeSpan.FromSeconds(1));
-            reloaded = reloadResponse.Ok;
-        }
-        catch (Exception ex)
-        {
-            reloadResponse = new RuntimeCommandResponse
-            {
-                Ok = false,
-                Error = new RuntimeCommandError("NO_HOST", ex.Message)
-            };
+            var hadConfig = File.Exists(paths.ConfigFile);
+            await store.ActivateAsync(config, manifest.Id, entry);
+            await SaveConfigWithBackupAsync(paths, configService, config, "skin-dev", hadConfig);
         }
 
+
+        var error = await NotifyHostAsync(manifest.Id);
+        var reloaded = error is null;
+        var reloadResponse = new RuntimeCommandResponse { Ok = reloaded, Error = error };
         return new SkinDevResult(true, true, reloaded, manifest.Id, entry ?? config.Skins.Entry, validation, reloadResponse);
     }
 
@@ -559,7 +527,7 @@ public static class CliRunner
     {
         if (json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
             return;
         }
 
@@ -592,18 +560,17 @@ public static class CliRunner
                 paths,
                 backupService: new BackupService(paths, AppVersion.Current))
             .InstallAsync(folder, overwrite);
-        var result = new
-        {
-            installed = true,
-            manifest.Id,
-            manifest.Name,
-            manifest.Version,
-            skinPath = Path.Combine(paths.SkinsDirectory, manifest.Id)
-        };
+        await NotifyHostAsync(manifest.Id);
+        var result = Json.Obj(
+            ("installed", true),
+            ("id", manifest.Id),
+            ("name", manifest.Name),
+            ("version", manifest.Version),
+            ("skinPath", Path.Combine(paths.SkinsDirectory, manifest.Id)));
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -626,16 +593,14 @@ public static class CliRunner
         await skinStore.ActivateAsync(config, skinId, entry);
         await SaveConfigWithBackupAsync(paths, configService, config, "skin-activate", hadConfig);
 
-        var result = new
-        {
-            activated = true,
-            activeSkinId = config.Skins.ActiveSkinId,
-            activeSkinEntry = config.Skins.Entry
-        };
+        var result = Json.Obj(
+            ("activated", true),
+            ("activeSkinId", config.Skins.ActiveSkinId),
+            ("activeSkinEntry", config.Skins.Entry));
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -651,7 +616,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(monitors, JsonOptions));
+            Console.WriteLine(Json.Serialize(monitors, indented: true));
         }
         else
         {
@@ -672,7 +637,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(lines, JsonOptions));
+            Console.WriteLine(Json.Serialize(lines, indented: true));
         }
         else
         {
@@ -709,18 +674,18 @@ public static class CliRunner
         {
             if (hostResponse is { Ok: true, Result: not null })
             {
-                Console.WriteLine(hostResponse.Result.ToJsonString(JsonOptions));
+                Console.WriteLine(Json.Serialize(hostResponse.Result, indented: true));
             }
             else
             {
                 fallbackDiagnostics ??= new DesktopPlacementService(new LogService(paths)).BuildStaticDiagnostics(config);
-                Console.WriteLine(JsonSerializer.Serialize(fallbackDiagnostics, JsonOptions));
+                Console.WriteLine(Json.Serialize(fallbackDiagnostics, indented: true));
             }
         }
         else
         {
             fallbackDiagnostics ??= hostResponse is { Ok: true, Result: not null }
-                ? hostResponse.Result.Deserialize<PlacementDiagnostics>(JsonOptions)
+                ? Json.Deserialize<PlacementDiagnostics>(hostResponse.Result.ToJsonString())
                 : new DesktopPlacementService(new LogService(paths)).BuildStaticDiagnostics(config);
 
             Console.WriteLine($"Placement: {fallbackDiagnostics?.ConfiguredPlacementMode}");
@@ -749,7 +714,7 @@ public static class CliRunner
         var response = await new RuntimeIpcClient().SendAsync(command, parameters);
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(response, JsonOptions));
+            Console.WriteLine(Json.Serialize(response, indented: true));
         }
         else if (response.Ok)
         {
@@ -763,6 +728,85 @@ public static class CliRunner
         return response.Ok ? 0 : 1;
     }
 
+    private static async Task<JsonNode?> QueryHostAsync(string command, JsonObject parameters, TimeSpan timeout)
+    {
+        var response = await new RuntimeIpcClient().SendAsync(command, parameters, timeout);
+        return response.Ok
+            ? response.Result
+            : throw new InvalidOperationException(response.Error?.Message ?? "The running desktop.html could not do that.");
+    }
+
+    private static async Task<int> EvaluateAsync(string script, string[] args)
+    {
+        var source = script == "-" ? await Console.In.ReadToEndAsync() : File.Exists(script) ? await File.ReadAllTextAsync(script) : script;
+        var result = await QueryHostAsync(
+            "eval",
+            Json.Obj(("monitorId", GetOptionValue(args, "--monitor")), ("script", source)),
+            TimeSpan.FromSeconds(TryParseOptionInt32(args, "--timeout") ?? 30));
+        var value = result?["value"];
+        Console.WriteLine(value is JsonValue text && text.TryGetValue<string>(out var plain) && !args.Contains("--json")
+            ? plain
+            : Json.Serialize(value, indented: true));
+        return 0;
+    }
+
+    private static async Task<int> ScreenshotAsync(string[] args)
+    {
+        var path = Path.GetFullPath(GetOptionValue(args, "--out") ?? "desktop-html-screenshot.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var result = await QueryHostAsync(
+            "screenshot",
+            Json.Obj(("monitorId", GetOptionValue(args, "--monitor")), ("path", path)),
+            TimeSpan.FromSeconds(30));
+        Console.WriteLine(args.Contains("--json") ? Json.Serialize(result, indented: true) : path);
+        return 0;
+    }
+
+    private static async Task<int> ShowConsoleAsync(string[] args)
+    {
+        var result = await QueryHostAsync(
+            "console",
+            Json.Obj(("monitorId", GetOptionValue(args, "--monitor")), ("maxEntries", TryParseOptionInt32(args, "--lines") ?? 100)),
+            HostTimeout);
+        if (args.Contains("--json"))
+        {
+            Console.WriteLine(Json.Serialize(result, indented: true));
+            return 0;
+        }
+
+        foreach (var entry in Json.Deserialize<ConsoleEntry[]>(result?.ToJsonString() ?? "[]") ?? [])
+        {
+            var source = entry.Source is null ? "" : $"  ({entry.Source})";
+            Console.WriteLine($"{entry.Timestamp:HH:mm:ss} {entry.MonitorId} {entry.Level}: {entry.Text}{source}");
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> MeasureAsync(string[] args)
+    {
+        var seconds = Math.Clamp(TryParseOptionInt32(args, "--seconds") ?? 3, 1, 60);
+        var result = await QueryHostAsync("perf", Json.Obj(("seconds", seconds)), TimeSpan.FromSeconds(seconds + 20));
+        if (args.Contains("--json"))
+        {
+            Console.WriteLine(Json.Serialize(result, indented: true));
+            return 0;
+        }
+
+        var report = Json.Deserialize<PerfReport>(result!.ToJsonString())!;
+        Console.WriteLine($"Measured for {report.Seconds} s. CPU is percent of one core.");
+        Console.WriteLine($"Host:    {report.Host.PrivateMb} MB, {report.Host.CpuPercent}% CPU");
+        Console.WriteLine($"Browser: {report.WebView.PrivateMb} MB, {report.WebView.CpuPercent}% CPU in {report.WebView.ProcessCount} processes");
+        foreach (var skin in report.Skins)
+        {
+            Console.WriteLine(
+                $"{skin.MonitorId} {skin.SkinId}: {(skin.Rendering ? "drawing" : "paused")}, {skin.Fps?.ToString() ?? "?"} fps requested, "
+                + $"{skin.ScriptMsPerSecond?.ToString() ?? "?"} ms script/s, {skin.JsHeapMb?.ToString() ?? "?"} MB heap, {skin.DomNodes?.ToString() ?? "?"} nodes");
+        }
+
+        return 0;
+    }
+
     private static int StartupStatus(string[] args)
     {
         var startupService = new StartupService();
@@ -771,7 +815,7 @@ public static class CliRunner
         var enabled = registered && !disabledByWindows;
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { enabled, disabledByWindows }, JsonOptions));
+            Console.WriteLine(Json.Serialize(Json.Obj(("enabled", enabled), ("disabledByWindows", disabledByWindows)), indented: true));
         }
         else if (disabledByWindows)
         {
@@ -792,12 +836,10 @@ public static class CliRunner
         {
             if (args.Contains("--json"))
             {
-                Console.WriteLine(JsonSerializer.Serialize(new
-                {
-                    installed = false,
-                    currentVersion = AppVersion.Current,
-                    updateAvailable = false
-                }, JsonOptions));
+                Console.WriteLine(Json.Serialize(Json.Obj(
+            ("installed", false),
+            ("currentVersion", AppVersion.Current),
+            ("updateAvailable", false)), indented: true));
             }
             else
             {
@@ -811,13 +853,11 @@ public static class CliRunner
         var availableVersion = update?.TargetFullRelease.Version.ToString();
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                installed = true,
-                currentVersion = AppVersion.Current,
-                updateAvailable = update is not null,
-                availableVersion
-            }, JsonOptions));
+            Console.WriteLine(Json.Serialize(Json.Obj(
+            ("installed", true),
+            ("currentVersion", AppVersion.Current),
+            ("updateAvailable", update is not null),
+            ("availableVersion", availableVersion)), indented: true));
         }
         else
         {
@@ -838,7 +878,7 @@ public static class CliRunner
         var startupService = new StartupService();
         if (enabled)
         {
-            startupService.Enable(ResolveExecutablePath(), clearWindowsDisable: true);
+            startupService.Enable(Program.ExecutablePath, clearWindowsDisable: true);
         }
         else
         {
@@ -850,10 +890,10 @@ public static class CliRunner
         config.App.StartWithWindows = enabled;
         await SaveConfigWithBackupAsync(paths, configService, config, "startup-toggle", hadConfig);
 
-        var result = new { enabled };
+        var result = Json.Obj(("enabled", enabled));
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -869,7 +909,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(config, JsonOptions));
+            Console.WriteLine(Json.Serialize(config, indented: true));
         }
         else
         {
@@ -903,7 +943,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(config, JsonOptions));
+            Console.WriteLine(Json.Serialize(config, indented: true));
         }
         else
         {
@@ -927,7 +967,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(config, JsonOptions));
+            Console.WriteLine(Json.Serialize(config, indented: true));
         }
         else
         {
@@ -949,7 +989,7 @@ public static class CliRunner
         await SaveConfigWithBackupAsync(paths, configService, config, "safe-mode", hadConfig);
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { safeMode = enabled }, JsonOptions));
+            Console.WriteLine(Json.Serialize(Json.Obj(("safeMode", enabled)), indented: true));
         }
         else
         {
@@ -964,7 +1004,7 @@ public static class CliRunner
         var backups = await new BackupService(paths, AppVersion.Current).ListAsync();
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(backups, JsonOptions));
+            Console.WriteLine(Json.Serialize(backups, indented: true));
         }
         else
         {
@@ -986,7 +1026,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(manifest, JsonOptions));
+            Console.WriteLine(Json.Serialize(manifest, indented: true));
         }
         else
         {
@@ -999,9 +1039,10 @@ public static class CliRunner
     private static async Task<int> RestoreBackupAsync(string backupId, string[] args, AppPaths paths)
     {
         var result = await new BackupService(paths, AppVersion.Current).RestoreAsync(backupId);
+        await NotifyHostAsync(result.Restored.Kind == BackupKinds.Skin ? Path.GetFileName(result.Restored.RelativeTargetPath) : null);
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -1023,7 +1064,7 @@ public static class CliRunner
 
         if (args.Contains("--json"))
         {
-            Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+            Console.WriteLine(Json.Serialize(result, indented: true));
         }
         else
         {
@@ -1046,6 +1087,27 @@ public static class CliRunner
         }
 
         await configService.SaveAsync(config);
+        await NotifyHostAsync();
+    }
+
+    /// <summary>
+    /// Has a running desktop pick up the change right away. Returns null when
+    /// it did, or why not; no desktop running is a normal situation here.
+    /// </summary>
+    private static async Task<RuntimeCommandError?> NotifyHostAsync(string? changedSkinId = null)
+    {
+        try
+        {
+            var response = await new RuntimeIpcClient().SendAsync(
+                "configChanged",
+                changedSkinId is null ? null : new JsonObject { ["skinId"] = changedSkinId },
+                HostTimeout);
+            return response.Ok ? null : response.Error;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new RuntimeCommandError("NO_HOST", ex.Message);
+        }
     }
 
     private static int WriteHelp()
@@ -1057,12 +1119,15 @@ desktop-html commands:
   desktop-html skin list [--json]
   desktop-html skin validate <folder> [--json]
   desktop-html skin validate <folder> --strict [--json]
-  desktop-html skin scaffold <skin-id> [--template blank|classic|launcher|dashboard|rabbits] [--out folder] [--force] [--json]
+  desktop-html skin scaffold <skin-id> [--template blank|sampler|vitrail|counterweight|cut-and-paste|rabbits] [--out folder] [--force] [--json]
   desktop-html skin dev <folder> [--entry index.html] [--watch] [--no-strict] [--json]
   desktop-html skin pack <folder> [--out file.zip|folder] [--force] [--strict] [--json]
   desktop-html skin install <folder|package.zip> [--force] [--json]
   desktop-html skin activate <skin-id> [--entry index.html] [--json]
   desktop-html skin reload [--json]
+  desktop-html skin eval <javascript|file.js|-> [--monitor DISPLAY1] [--timeout 30] [--json]
+  desktop-html skin screenshot [--monitor DISPLAY1] [--out file.png] [--json]
+  desktop-html skin console [--monitor DISPLAY1] [--lines 100] [--json]
   desktop-html monitor list [--json]
   desktop-html monitor assign <monitor-id> <skin-id> [--entry index.html] [--json]
   desktop-html monitor clear <monitor-id> [--json]
@@ -1071,6 +1136,7 @@ desktop-html commands:
   desktop-html monitor span <skin-id> [--monitors DISPLAY1,DISPLAY2] [--entry index.html] [--json]
   desktop-html placement diagnostics [--json]
   desktop-html placement reapply [--json]
+  desktop-html perf [--seconds 3] [--json]
   desktop-html logs [--lines 200] [--json]
   desktop-html ping [--json]
   desktop-html open-settings [--json]
@@ -1113,12 +1179,5 @@ desktop-html commands:
     {
         Console.Error.WriteLine(message);
         return exitCode;
-    }
-
-    private static string ResolveExecutablePath()
-    {
-        return Environment.ProcessPath
-            ?? System.Reflection.Assembly.GetEntryAssembly()?.Location
-            ?? throw new InvalidOperationException("Could not determine the desktop-html executable path.");
     }
 }

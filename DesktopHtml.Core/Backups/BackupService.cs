@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.Core.Backups;
 
@@ -31,12 +32,6 @@ public sealed class BackupService
 {
     private const string ManifestFileName = "manifest.json";
     private const string PayloadDirectoryName = "payload";
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
-    };
 
     private readonly AppPaths _paths;
     private readonly string _desktopHtmlVersion;
@@ -112,10 +107,7 @@ public sealed class BackupService
             }
 
             await using var stream = File.OpenRead(manifestFile);
-            var manifest = await JsonSerializer.DeserializeAsync<BackupManifest>(
-                    stream,
-                    JsonOptions,
-                    cancellationToken)
+            var manifest = await Json.DeserializeAsync<BackupManifest>(stream, cancellationToken)
                 .ConfigureAwait(false);
 
             if (manifest is not null)
@@ -237,7 +229,7 @@ public sealed class BackupService
 
         await File.WriteAllTextAsync(
                 Path.Combine(backupDirectory, ManifestFileName),
-                JsonSerializer.Serialize(manifest, JsonOptions),
+                Json.Serialize(manifest, indented: true),
                 cancellationToken)
             .ConfigureAwait(false);
 
@@ -287,10 +279,7 @@ public sealed class BackupService
             }
 
             await using var stream = File.OpenRead(manifestFile);
-            var manifest = await JsonSerializer.DeserializeAsync<BackupManifest>(
-                    stream,
-                    JsonOptions,
-                    cancellationToken)
+            var manifest = await Json.DeserializeAsync<BackupManifest>(stream, cancellationToken)
                 .ConfigureAwait(false);
 
             if (manifest is not null && string.Equals(manifest.Id, backupId, StringComparison.Ordinal))

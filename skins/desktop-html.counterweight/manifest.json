@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-html.counterweight",
+  "name": "Counterweight",
+  "version": "1.0.0",
+  "author": "desktop.html",
+  "description": "Your Desktop as an exhibition of mobiles: painted sheet metal on balanced steel wire in a white museum room. Moving the pointer stirs the air and the whole thing turns, swings and settles again. Daylight crosses the wall through the day and the spotlights come on at dusk.",
+  "entry": "index.html",
+  "entries": { "main": "index.html" },
+  "minimumDesktopHtmlVersion": "0.1.0",
+  "permissions": { "fullTrust": true, "network": false, "rawExecution": true }
+}

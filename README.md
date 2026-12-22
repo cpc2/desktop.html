@@ -6,22 +6,35 @@ I should preface this by saying this is "vibe coded", I haven't touched any code
 
 `desktop.html` is a Windows 11 desktop runtime that loads trusted local HTML/CSS/JavaScript skins into a WebView2-powered desktop surface.
 
-This repository currently contains the first prototype slice:
+What it does:
 
-- WPF/WebView2 host windows sized to monitor work areas, with single-monitor, per-monitor, and spanning modes.
+- A small native host (C# compiled ahead of time, no .NET runtime needed) with WebView2 windows sized to monitor work areas, with single-monitor, per-monitor, and spanning modes.
 - Conservative desktop placement service with no-taskbar/no-Alt-Tab Stage A placement, WorkerW/Progman opt-in experiment, fallback, diagnostics, and shell-change reapply.
 - AppData config under `%AppData%/desktop-html/config.json`.
-- Bundled sample skin installed under `%AppData%/desktop-html/skins/desktop-html.sample.launcher`.
+- Four [bundled skins](#skins), installed under `%AppData%/desktop-html/skins`, yours to change.
 - Promise-based `window.desktop` bridge bootstrap.
 - Initial bridge methods: `getRuntimeInfo`, `getVersion`, `getCapabilities`, `getConfig`, `setConfigPatch`, monitor geometry APIs, `log`, path/url open helpers, `shellExecute`, `run`, `runCommandLine`, `runPowerShell`, file helpers, storage helpers, clipboard helpers, diagnostics helpers, and host commands such as `reloadSkin` and `exit`.
+- Skins stop drawing while other windows cover them, and an optional frame-rate limit.
+- Agent tools: screenshot, console output, JavaScript evaluation, and performance numbers of the running desktop from the command line.
 - CLI commands for status, placement diagnostics/reapply, monitor listing, monitor assignment, skin listing, skin validation, skin install, skin activation, version, and safe mode toggling.
 - Tray menu controls for settings, skin reload, safe mode, logs, and exit.
 - Internal HTML settings window for status, monitors, installed skins, skin install/activation, monitor assignment, spanning mode, startup/pause toggles, recent logs, reload, safe mode, and log access.
 - Current-user Windows startup registration through `desktop-html startup on|off`.
 
+## Skins
+
+| | |
+| --- | --- |
+| ![Sampler](docs/site-assets/screenshots/1.jpg) **Sampler**, the default: your Desktop worked in cross-stitch on linen. The clock is unpicked and stitched again every minute, and the house keeps the seasons. | ![Vitrail](docs/site-assets/screenshots/2.jpg) **Vitrail**: a stained-glass window lit by WebGL. The sun is a clock, the glass changes colour through the day, and the pointer is a lamp behind it. |
+| ![Counterweight](docs/site-assets/screenshots/3.jpg) **Counterweight**: an exhibition of mobiles in painted sheet metal. They hang, turn and settle by their own physics; move the pointer to stir the air. | ![Cut & Paste](docs/site-assets/screenshots/4.jpg) **Cut & Paste**: a collage of magazine cuttings with a clipping editor, and a newsroom on the second monitor. |
+
+They read your real Desktop, show something else on a second monitor, and stop drawing when nothing moves. The first three work offline; Cut & Paste fetches fonts, headlines, weather and pictures. Pick one in the settings window or with `desktop-html skin activate desktop-html.vitrail`, or start your own from one with `skin scaffold my.skin --template vitrail`.
+
+An app update also updates bundled skins you haven't touched. Edited ones are left alone, and deleted ones stay deleted.
+
 ## Install
 
-Download the latest `DesktopHtml-win-Setup.exe` from the [releases page](https://github.com/cpc2/desktop.html/releases) and run it. The installer adds a Start Menu entry, and the app keeps itself up to date automatically by checking GitHub releases on startup (the .NET 8 Desktop Runtime is installed automatically if missing).
+Download the latest `DesktopHtml-win-Setup.exe` from the [releases page](https://github.com/cpc2/desktop.html/releases) and run it. The installer adds a Start Menu entry, and the app keeps itself up to date automatically by checking GitHub releases on startup.
 
 Releases are cut by pushing a version tag (for example `v0.2.0`); a GitHub Actions workflow builds, packages with [Velopack](https://velopack.io), and publishes the release.
 
@@ -30,7 +43,10 @@ Releases are cut by pushing a version tag (for example `v0.2.0`); a GitHub Actio
 ```powershell
 dotnet build .\desktop-html.sln
 dotnet test .\desktop-html.sln
+dotnet publish .\DesktopHtml.App -c Release -o .\publish
 ```
+
+`publish` produces the native program and needs the C++ build tools of Visual Studio ("Desktop development with C++"). `build` is enough for development but starts slower and uses more memory.
 
 ## Documentation
 
@@ -41,39 +57,24 @@ dotnet test .\desktop-html.sln
 - [Config reference](docs/config.md)
 - [Security and trust model](docs/security.md)
 - [Security notice](SECURITY.md)
-- [Sample skin walkthrough](docs/sample-skin-walkthrough.md)
 - [Agent skin prompt](docs/agent-skin-prompt.md)
 
 ## Run
 
 ```powershell
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe
+.\publish\desktop-html.exe
 ```
 
-The prototype intentionally uses a console-capable executable so CLI output works:
+`desktop-html.com` next to it is the same program for the command line:
 
 ```powershell
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe status --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe monitor list --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe monitor assign "\\.\DISPLAY1" desktop-html.sample.launcher --entry index.html --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe monitor clear "\\.\DISPLAY1" --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe monitor reload "\\.\DISPLAY1" --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe monitor span desktop-html.sample.launcher --monitors "\\.\DISPLAY1,\\.\DISPLAY2" --entry index.html --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe monitor mode single-monitor --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe placement diagnostics --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe placement reapply --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe logs --lines 50 --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe startup status --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe skin list --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe skin validate "$env:APPDATA\desktop-html\skins\desktop-html.sample.launcher" --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe skin install C:\path\to\skin --force --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe skin activate desktop-html.sample.launcher --entry index.html --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe skin reload --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe open-settings --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe config get --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe config set app.safeMode false --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64\desktop-html.exe update check --json
+.\publish\desktop-html.com status
+.\publish\desktop-html.com skin scaffold my.skin --out .\my-skin
+.\publish\desktop-html.com skin dev .\my-skin --watch
+.\publish\desktop-html.com skin screenshot --out shot.png
 ```
+
+See the [CLI reference](docs/cli.md) for the rest.
 
 ## Trust Model
 
@@ -81,4 +82,4 @@ desktop.html skins are local programs written in HTML, CSS, and JavaScript. They
 
 ## License
 
-desktop.html is licensed under GPL-3.0-or-later.
+desktop.html is licensed under GPL-3.0-or-later. The photos in Cut & Paste come from Wikimedia Commons under their own licences, listed in its [credits](skins/collage.cut-and-paste/CREDITS.md).

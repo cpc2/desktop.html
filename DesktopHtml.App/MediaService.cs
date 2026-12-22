@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using DesktopHtml.Core.Serialization;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -16,7 +18,7 @@ public sealed class MediaService : IDisposable
     private System.Threading.Timer? _debounce;
     private readonly object _gate = new();
 
-    public async Task<object?> GetNowPlayingAsync(bool includeThumbnail)
+    public async Task<JsonObject?> GetNowPlayingAsync(bool includeThumbnail)
     {
         var manager = await GetManagerAsync().ConfigureAwait(false);
         var session = manager.GetCurrentSession();
@@ -35,17 +37,15 @@ public sealed class MediaService : IDisposable
             thumbnail = await ReadThumbnailAsync(properties.Thumbnail).ConfigureAwait(false);
         }
 
-        return new
-        {
-            title = properties.Title,
-            artist = properties.Artist,
-            album = properties.AlbumTitle,
-            sourceApp = session.SourceAppUserModelId,
-            status = playback.PlaybackStatus.ToString().ToLowerInvariant(),
-            positionSeconds = Math.Round(timeline.Position.TotalSeconds, 1),
-            durationSeconds = Math.Round((timeline.EndTime - timeline.StartTime).TotalSeconds, 1),
-            thumbnail
-        };
+        return Json.Obj(
+            ("title", properties.Title),
+            ("artist", properties.Artist),
+            ("album", properties.AlbumTitle),
+            ("sourceApp", session.SourceAppUserModelId),
+            ("status", playback.PlaybackStatus.ToString().ToLowerInvariant()),
+            ("positionSeconds", Math.Round(timeline.Position.TotalSeconds, 1)),
+            ("durationSeconds", Math.Round((timeline.EndTime - timeline.StartTime).TotalSeconds, 1)),
+            ("thumbnail", thumbnail));
     }
 
     public async Task<bool> ControlAsync(string action)

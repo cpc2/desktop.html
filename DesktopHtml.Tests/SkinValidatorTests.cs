@@ -5,20 +5,6 @@ namespace DesktopHtml.Tests;
 
 public sealed class SkinValidatorTests
 {
-    [Fact]
-    public async Task ValidateAsync_AcceptsBundledSampleSkin()
-    {
-        using var temp = TempDirectory.Create();
-        var paths = CreatePaths(temp.Path);
-        await new SampleSkinWriter(paths).EnsureInstalledAsync();
-
-        var result = await new SkinValidator().ValidateAsync(
-            Path.Combine(paths.SkinsDirectory, SampleSkinConstants.Id));
-
-        Assert.True(result.IsValid, string.Join(Environment.NewLine, result.Errors));
-        Assert.Equal(SampleSkinConstants.Id, result.Manifest?.Id);
-    }
-
     [Theory]
     [InlineData("../outside.html")]
     [InlineData("/absolute.html")]
@@ -63,6 +49,26 @@ public sealed class SkinValidatorTests
 
         Assert.False(result.IsValid);
         Assert.Contains(result.Errors, error => error.Contains("JavaScript syntax check failed"));
+    }
+
+    [Theory]
+    [InlineData("const quoted = name.replace(/['\"`(]/g, '');", true)]
+    [InlineData("const text = `${items.map((item) => `<b>${item.name}</b>`).join('')} }`;", true)]
+    [InlineData("const half = (a + b) / 2, other = c / d; return /[/)]/.test(half);", true)]
+    [InlineData("const slash = `http://${host}/`; // don't", true)]
+    [InlineData("const text = `${items.map((item) => item.name}`;", false)]
+    [InlineData("const text = 'one\ntwo';", false)]
+    [InlineData("const text = `one", false)]
+    [InlineData("/* one", false)]
+    public async Task ValidateAsync_Strict_UnderstandsJavaScriptLiterals(string script, bool valid)
+    {
+        using var temp = TempDirectory.Create();
+        var skin = CreateSkin(temp.Path);
+        await File.WriteAllTextAsync(Path.Combine(skin, "script.js"), script);
+
+        var result = await new SkinValidator().ValidateAsync(skin, strict: true);
+
+        Assert.True(result.IsValid == valid, string.Join(Environment.NewLine, result.Errors));
     }
 
     [Fact]

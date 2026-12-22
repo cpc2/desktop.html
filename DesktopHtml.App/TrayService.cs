@@ -1,125 +1,174 @@
+using System.Runtime.InteropServices;
+using DesktopHtml.App.Native;
 using DesktopHtml.Core.Configuration;
 using DesktopHtml.Core.Logging;
-using Forms = System.Windows.Forms;
-using Drawing = System.Drawing;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.App;
 
-public sealed class TrayService : IDisposable
+/// <summary>The notification-area icon: menu, balloon notifications. UI thread only.</summary>
+internal sealed class TrayService : IDisposable
 {
+    private const uint TrayMessage = Win32.WmApp + 2;
+    private const nint LeftDoubleClick = 0x0203;
+    private const nint RightButtonUp = 0x0205;
+    private const uint NimAdd = 0, NimModify = 1, NimDelete = 2;
+    private const uint NifMessage = 0x01, NifIcon = 0x02, NifTip = 0x04, NifState = 0x08, NifInfo = 0x10;
+    private const uint NisHidden = 0x01;
+    private const uint MfChecked = 0x0008, MfSeparator = 0x0800;
+    private const uint TpmRightButton = 0x0002, TpmReturnCommand = 0x0100;
+
     private readonly IDesktopHostActions _hostActions;
     private readonly DesktopHtmlConfig _config;
-    private readonly LogService _logService;
-    private readonly Forms.NotifyIcon _notifyIcon;
-    private readonly Forms.ToolStripMenuItem _safeModeItem;
-    private bool _disposed;
+    private readonly LogService _log;
+    private readonly uint _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
 
-    public TrayService(IDesktopHostActions hostActions, DesktopHtmlConfig config, LogService logService)
+    public TrayService(IDesktopHostActions hostActions, DesktopHtmlConfig config, LogService log)
     {
         _hostActions = hostActions;
         _config = config;
-        _logService = logService;
-
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Open Settings", null, async (_, _) => await RunMenuActionAsync("openSettings", _hostActions.OpenSettingsAsync));
-        menu.Items.Add("Reload Skin", null, async (_, _) => await RunMenuActionAsync("reloadSkin", _hostActions.ReloadSkinAsync));
-        _safeModeItem = new Forms.ToolStripMenuItem("Safe Mode")
-        {
-            Checked = _config.App.SafeMode,
-            CheckOnClick = true
-        };
-        _safeModeItem.Click += async (_, _) => await ToggleSafeModeAsync();
-        menu.Items.Add(_safeModeItem);
-        menu.Items.Add("Open Logs", null, async (_, _) => await RunMenuActionAsync("openLogs", _hostActions.OpenLogsAsync));
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Exit", null, async (_, _) => await RunMenuActionAsync("exit", _hostActions.ExitAsync));
-
-        _notifyIcon = new Forms.NotifyIcon
-        {
-            Icon = LoadAppIcon(),
-            ContextMenuStrip = menu,
-            Text = BuildTooltip(config),
-            Visible = config.App.ShowTrayIcon
-        };
-
-        _notifyIcon.DoubleClick += async (_, _) => await RunMenuActionAsync("openSettings", _hostActions.OpenSettingsAsync);
+        _log = log;
+        UiThread.SystemMessage += OnSystemMessage;
+        Update(NimAdd);
     }
 
-    private static Drawing.Icon LoadAppIcon()
-    {
-        try
-        {
-            if (Environment.ProcessPath is { } exePath
-                && Drawing.Icon.ExtractAssociatedIcon(exePath) is { } icon)
-            {
-                return icon;
-            }
-        }
-        catch
-        {
-            // Fall through to the stock icon.
-        }
-
-        return Drawing.SystemIcons.Application;
-    }
+    /// <summary>Applies the configured visibility and the active skin's name.</summary>
+    public void Refresh() => Update(NimModify);
 
     /// <summary>Shows a balloon notification from the tray icon (desktop.notify).</summary>
-    public void ShowNotification(string title, string message)
+    public unsafe void ShowNotification(string title, string message)
     {
-        _notifyIcon.BalloonTipTitle = string.IsNullOrWhiteSpace(title) ? "desktop.html" : title;
-        _notifyIcon.BalloonTipText = string.IsNullOrWhiteSpace(message) ? " " : message;
-        _notifyIcon.BalloonTipIcon = Forms.ToolTipIcon.None;
-        _notifyIcon.ShowBalloonTip(4000);
+        var data = CreateData(NifInfo);
+        Copy(string.IsNullOrWhiteSpace(title) ? "desktop.html" : title, data.InfoTitle, 64);
+        Copy(string.IsNullOrWhiteSpace(message) ? " " : message, data.Info, 256);
+        Shell_NotifyIcon(NimModify, &data);
     }
 
-    private static string BuildTooltip(DesktopHtmlConfig config)
+    public unsafe void Dispose()
     {
-        var skin = string.IsNullOrWhiteSpace(config.Skins.ActiveSkinId)
-            ? "No active skin"
-            : config.Skins.ActiveSkinId;
-        return $"desktop.html - {skin}"[..Math.Min(63, $"desktop.html - {skin}".Length)];
+        UiThread.SystemMessage -= OnSystemMessage;
+        var data = CreateData(0);
+        Shell_NotifyIcon(NimDelete, &data);
     }
 
-    private async Task ToggleSafeModeAsync()
+    private unsafe void Update(uint action)
+    {
+        var data = CreateData(NifMessage | NifIcon | NifTip | NifState);
+        data.CallbackMessage = TrayMessage;
+        data.Icon = NativeWindow.AppIcon;
+        data.StateMask = NisHidden;
+        data.State = _config.App.ShowTrayIcon ? 0 : NisHidden;
+        var skin = string.IsNullOrWhiteSpace(_config.Skins.ActiveSkinId) ? "No active skin" : _config.Skins.ActiveSkinId;
+        Copy($"desktop.html - {skin}", data.Tip, 64);
+        Shell_NotifyIcon(action, &data);
+    }
+
+    private void OnSystemMessage(uint message, nint wParam, nint lParam)
+    {
+        if (message == _taskbarCreated)
+        {
+            Update(NimAdd); // Explorer restarted and forgot every icon
+        }
+        else if (message == TrayMessage && lParam == LeftDoubleClick)
+        {
+            _ = RunAsync("openSettings", _hostActions.OpenSettingsAsync);
+        }
+        else if (message == TrayMessage && lParam == RightButtonUp)
+        {
+            ShowMenu();
+        }
+    }
+
+    private void ShowMenu()
+    {
+        var menu = CreatePopupMenu();
+        AppendMenu(menu, 0, 1, "Open Settings");
+        AppendMenu(menu, 0, 2, "Reload Skin");
+        AppendMenu(menu, _config.App.SafeMode ? MfChecked : 0, 3, "Safe Mode");
+        AppendMenu(menu, 0, 4, "Open Logs");
+        AppendMenu(menu, MfSeparator, 0, null);
+        AppendMenu(menu, 0, 5, "Exit");
+
+        GetCursorPos(out var cursor);
+        // Without a foreground window the menu would not close on an outside click.
+        Win32.SetForegroundWindow(UiThread.ServiceWindowHandle);
+        var command = TrackPopupMenu(menu, TpmRightButton | TpmReturnCommand, cursor.X, cursor.Y, 0, UiThread.ServiceWindowHandle, 0);
+        DestroyMenu(menu);
+
+        _ = command switch
+        {
+            1 => RunAsync("openSettings", _hostActions.OpenSettingsAsync),
+            2 => RunAsync("reloadSkin", _hostActions.ReloadSkinAsync),
+            3 => RunAsync("safeMode", () => _hostActions.SetSafeModeAsync(!_config.App.SafeMode)),
+            4 => RunAsync("openLogs", _hostActions.OpenLogsAsync),
+            5 => RunAsync("exit", _hostActions.ExitAsync),
+            _ => Task.CompletedTask
+        };
+    }
+
+    private async Task RunAsync(string action, Func<Task> callback)
     {
         try
         {
-            await _hostActions.SetSafeModeAsync(_safeModeItem.Checked).ConfigureAwait(false);
-            await _logService.InfoAsync("tray", "Safe mode toggled.", new { enabled = _safeModeItem.Checked })
-                .ConfigureAwait(false);
+            _ = _log.InfoAsync("tray", "Tray command.", Json.Obj(("action", action)));
+            await callback();
         }
         catch (Exception ex)
         {
-            _safeModeItem.Checked = !_safeModeItem.Checked;
-            await _logService.ErrorAsync("tray", "Safe mode toggle failed.", new { error = ex.Message })
-                .ConfigureAwait(false);
+            _ = _log.ErrorAsync("tray", "Tray command failed.", Json.Obj(("action", action), ("error", ex.Message)));
         }
     }
 
-    private async Task RunMenuActionAsync(string action, Func<Task> callback)
+    private static unsafe NotifyIconData CreateData(uint flags) => new()
     {
-        try
-        {
-            await _logService.InfoAsync("tray", "Tray command started.", new { action }).ConfigureAwait(false);
-            await callback().ConfigureAwait(false);
-            await _logService.InfoAsync("tray", "Tray command completed.", new { action }).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            await _logService.ErrorAsync("tray", "Tray command failed.", new { action, error = ex.Message })
-                .ConfigureAwait(false);
-        }
-    }
+        Size = (uint)sizeof(NotifyIconData),
+        Window = UiThread.ServiceWindowHandle,
+        Id = 1,
+        Flags = flags
+    };
 
-    public void Dispose()
+    private static unsafe void Copy(string text, char* target, int capacity)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
-        _disposed = true;
+        var length = Math.Min(text.Length, capacity - 1);
+        text.AsSpan(0, length).CopyTo(new Span<char>(target, length));
+        target[length] = '\0';
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct NotifyIconData
+    {
+        public uint Size;
+        public nint Window;
+        public uint Id;
+        public uint Flags;
+        public uint CallbackMessage;
+        public nint Icon;
+        public fixed char Tip[128];
+        public uint State;
+        public uint StateMask;
+        public fixed char Info[256];
+        public uint TimeoutOrVersion;
+        public fixed char InfoTitle[64];
+        public uint InfoFlags;
+        public Guid Item;
+        public nint BalloonIcon;
+    }
+
+    [DllImport("shell32.dll", EntryPoint = "Shell_NotifyIconW")]
+    private static extern unsafe bool Shell_NotifyIcon(uint message, NotifyIconData* data);
+
+    [DllImport("user32.dll")]
+    private static extern nint CreatePopupMenu();
+
+    [DllImport("user32.dll", EntryPoint = "AppendMenuW", CharSet = CharSet.Unicode)]
+    private static extern bool AppendMenu(nint menu, uint flags, nuint id, string? text);
+
+    [DllImport("user32.dll")]
+    private static extern int TrackPopupMenu(nint menu, uint flags, int x, int y, int reserved, nint window, nint rect);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyMenu(nint menu);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint point);
 }

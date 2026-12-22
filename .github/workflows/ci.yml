@@ -13,10 +13,17 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 9.0.x
 
       - name: Build
         run: dotnet build .\desktop-html.sln --nologo -c Release
 
       - name: Test
         run: dotnet test .\desktop-html.sln --nologo --no-build -c Release
+
+      # The shipped program is compiled to native code; "build" alone would not catch what breaks there.
+      - name: Publish native
+        run: dotnet publish .\DesktopHtml.App\DesktopHtml.App.csproj --nologo -c Release -o .\publish
+
+      - name: Smoke test
+        run: .\publish\desktop-html.com --version

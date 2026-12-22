@@ -13,6 +13,7 @@ public sealed class MonitorService
         }
 
         var monitors = new List<MonitorSnapshot>();
+        Win32Exception? enumerationError = null;
 
         var ok = NativeMethods.EnumDisplayMonitors(
             IntPtr.Zero,
@@ -24,7 +25,9 @@ public sealed class MonitorService
 
                 if (!NativeMethods.GetMonitorInfo(monitorHandle, ref info))
                 {
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                    // A display can disappear mid-enumeration. Don't throw through the native callback.
+                    enumerationError = new Win32Exception(Marshal.GetLastWin32Error());
+                    return false;
                 }
 
                 var deviceName = info.DeviceName.TrimEnd('\0');
@@ -40,6 +43,11 @@ public sealed class MonitorService
             },
             IntPtr.Zero);
 
+        if (enumerationError is not null)
+        {
+            throw enumerationError;
+        }
+
         if (!ok)
         {
             throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -50,6 +58,23 @@ public sealed class MonitorService
             .ThenBy(monitor => monitor.Bounds.Left)
             .ThenBy(monitor => monitor.Bounds.Top)
             .ToArray();
+    }
+
+    // GetMonitors returns a stable primary-first order. Treat the full snapshot as
+    // significant, including changes to a different display in a spanning layout.
+    public static MonitorLayoutChange CompareLayout(
+        IReadOnlyList<MonitorSnapshot> applied,
+        IReadOnlyList<MonitorSnapshot> current)
+    {
+        if (current.Count(monitor => monitor.IsPrimary) != 1
+            || current.Select(monitor => monitor.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != current.Count
+            || current.Any(monitor => monitor.Bounds.Width <= 0 || monitor.Bounds.Height <= 0
+                || monitor.WorkArea.Width <= 0 || monitor.WorkArea.Height <= 0))
+        {
+            return MonitorLayoutChange.Incomplete;
+        }
+
+        return current.SequenceEqual(applied) ? MonitorLayoutChange.Unchanged : MonitorLayoutChange.Changed;
     }
 
     public DesktopRectangle GetVirtualDesktopBounds()

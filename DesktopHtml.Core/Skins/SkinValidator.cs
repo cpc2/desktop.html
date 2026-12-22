@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.Core.Skins;
 
@@ -18,13 +19,6 @@ public sealed class SkinValidator
     private static readonly Regex PrivateAbsolutePathPattern = new(
         @"[A-Za-z]:\\Users\\[^\\\s""']+",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true
-    };
 
     public async Task<SkinValidationResult> ValidateAsync(
         string skinDirectory,
@@ -50,7 +44,7 @@ public sealed class SkinValidator
         try
         {
             await using var stream = File.OpenRead(manifestFile);
-            manifest = await JsonSerializer.DeserializeAsync<SkinManifest>(stream, JsonOptions, cancellationToken)
+            manifest = await Json.DeserializeAsync<SkinManifest>(stream, cancellationToken, Json.Lenient)
                 .ConfigureAwait(false);
         }
         catch (JsonException ex)
@@ -212,98 +206,80 @@ public sealed class SkinValidator
         || reference.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
         || reference.StartsWith("//", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Finds unbalanced brackets and unfinished strings, comments and templates. Not a parser: when in doubt it
+    /// says nothing, because a false alarm keeps a working skin from loading.
+    /// </summary>
     private static string? FindObviousJavaScriptSyntaxError(string content)
     {
+        // '$' marks the ${ of a template literal, whose text continues after the matching }.
         var stack = new Stack<char>();
-        var inString = false;
-        var stringQuote = '\0';
-        var inLineComment = false;
-        var inBlockComment = false;
-        var escaped = false;
+        var previous = '\0';
+        var previousIndex = -1;
 
         for (var i = 0; i < content.Length; i++)
         {
             var current = content[i];
             var next = i + 1 < content.Length ? content[i + 1] : '\0';
 
-            if (inLineComment)
+            if (char.IsWhiteSpace(current))
             {
-                if (current is '\r' or '\n')
-                {
-                    inLineComment = false;
-                }
-
-                continue;
-            }
-
-            if (inBlockComment)
-            {
-                if (current == '*' && next == '/')
-                {
-                    inBlockComment = false;
-                    i++;
-                }
-
-                continue;
-            }
-
-            if (inString)
-            {
-                if (escaped)
-                {
-                    escaped = false;
-                    continue;
-                }
-
-                if (current == '\\')
-                {
-                    escaped = true;
-                    continue;
-                }
-
-                if (current == stringQuote)
-                {
-                    inString = false;
-                    stringQuote = '\0';
-                    continue;
-                }
-
-                if (stringQuote != '`' && current is ('\r' or '\n'))
-                {
-                    return "unterminated string literal";
-                }
-
                 continue;
             }
 
             if (current == '/' && next == '/')
             {
-                inLineComment = true;
-                i++;
+                i = content.AsSpan(i).IndexOfAny('\r', '\n') is var end and >= 0 ? i + end : content.Length;
                 continue;
             }
 
             if (current == '/' && next == '*')
             {
-                inBlockComment = true;
-                i++;
+                var end = content.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (end < 0)
+                {
+                    return "unterminated block comment";
+                }
+
+                i = end + 1;
                 continue;
             }
 
-            if (current is '"' or '\'' or '`')
+            if (current is '"' or '\'')
             {
-                inString = true;
-                stringQuote = current;
-                continue;
+                i = SkipQuoted(content, i, current);
+                if (i < 0)
+                {
+                    return "unterminated string literal";
+                }
             }
+            else if (current == '/' && StartsRegularExpression(content, previous, previousIndex))
+            {
+                i = SkipRegularExpression(content, i);
+            }
+            else if (current == '`' || (current == '}' && stack.TryPeek(out var open) && open == '$'))
+            {
+                if (current == '}')
+                {
+                    stack.Pop();
+                }
 
-            if (current is '(' or '{' or '[')
+                i = SkipTemplateText(content, i + 1);
+                if (i < 0)
+                {
+                    return "unterminated string literal";
+                }
+
+                if (content[i] == '{')
+                {
+                    stack.Push('$');
+                }
+            }
+            else if (current is '(' or '{' or '[')
             {
                 stack.Push(current);
-                continue;
             }
-
-            if (current is ')' or '}' or ']')
+            else if (current is ')' or '}' or ']')
             {
                 if (stack.Count == 0)
                 {
@@ -316,19 +292,108 @@ public sealed class SkinValidator
                     return $"expected '{ClosingFor(opener)}' before '{current}'";
                 }
             }
-        }
 
-        if (inString)
-        {
-            return "unterminated string literal";
-        }
-
-        if (inBlockComment)
-        {
-            return "unterminated block comment";
+            if (i < content.Length)
+            {
+                previous = content[i];
+                previousIndex = i;
+            }
         }
 
         return stack.Count == 0 ? null : $"missing '{ClosingFor(stack.Peek())}'";
+    }
+
+    /// <summary>Index of the closing quote, or -1 when the line ends first.</summary>
+    private static int SkipQuoted(string content, int start, char quote)
+    {
+        for (var i = start + 1; i < content.Length; i++)
+        {
+            if (content[i] == '\\')
+            {
+                // A backslash before CRLF continues the string over both characters.
+                i += i + 2 < content.Length && content[i + 1] == '\r' && content[i + 2] == '\n' ? 2 : 1;
+            }
+            else if (content[i] == quote)
+            {
+                return i;
+            }
+            else if (content[i] is '\r' or '\n')
+            {
+                return -1;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Index of the closing backtick or of the { in ${, or -1.</summary>
+    private static int SkipTemplateText(string content, int start)
+    {
+        for (var i = start; i < content.Length; i++)
+        {
+            if (content[i] == '\\')
+            {
+                i++;
+            }
+            else if (content[i] == '`')
+            {
+                return i;
+            }
+            else if (content[i] == '$' && i + 1 < content.Length && content[i + 1] == '{')
+            {
+                return i + 1;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>A slash divides after a value and starts a regular expression anywhere else.</summary>
+    private static bool StartsRegularExpression(string content, char previous, int previousIndex)
+    {
+        if (previousIndex < 0)
+        {
+            return true;
+        }
+
+        if (previous is ')' or ']' or '}' or '"' or '\'' or '`')
+        {
+            return false;
+        }
+
+        if (!IsWordCharacter(previous))
+        {
+            return true;
+        }
+
+        var start = previousIndex;
+        while (start > 0 && IsWordCharacter(content[start - 1]))
+        {
+            start--;
+        }
+
+        return content[start..(previousIndex + 1)] is "return" or "typeof" or "case" or "in" or "of" or "do" or "else"
+            or "void" or "delete" or "throw" or "new" or "await" or "yield" or "instanceof";
+    }
+
+    private static bool IsWordCharacter(char character) => char.IsLetterOrDigit(character) || character is '_' or '$';
+
+    /// <summary>Index of the closing slash, or the slash itself when this turns out not to be a regular expression.</summary>
+    private static int SkipRegularExpression(string content, int start)
+    {
+        var inClass = false;
+        for (var i = start + 1; i < content.Length && content[i] is not ('\r' or '\n'); i++)
+        {
+            switch (content[i])
+            {
+                case '\\': i++; break;
+                case '[': inClass = true; break;
+                case ']': inClass = false; break;
+                case '/' when !inClass: return i;
+            }
+        }
+
+        return start;
     }
 
     private static bool MatchesPair(char opener, char closer) =>
@@ -342,6 +407,7 @@ public sealed class SkinValidator
             '(' => ')',
             '{' => '}',
             '[' => ']',
+            '$' => '}',
             _ => '?'
         };
 }

@@ -1,4 +1,4 @@
-using Microsoft.Web.WebView2.Core;
+using DesktopHtml.App.WebView;
 
 namespace DesktopHtml.App;
 
@@ -11,41 +11,42 @@ namespace DesktopHtml.App;
 /// bootstrap buffers its own calls until it receives the "bridgeReady" event
 /// this class sends on completion. All members must be used from the UI thread.
 /// </summary>
-public sealed class WebViewMessenger
+internal sealed class WebViewMessenger
 {
     private const string BridgeReadyMessage = """{"type":"bridgeReady"}""";
 
-    private readonly CoreWebView2 _webView;
+    private readonly WebView.WebView _view;
     private readonly List<string> _queue = new();
     private bool _ready;
     private ulong _currentNavigationId;
 
-    public WebViewMessenger(CoreWebView2 webView)
+    public WebViewMessenger(WebView.WebView view)
     {
-        _webView = webView;
-        webView.NavigationStarting += (_, args) =>
+        _view = view;
+        view.NavigationStarting += id =>
         {
-            _currentNavigationId = args.NavigationId;
+            _currentNavigationId = id;
             _ready = false;
             NavigationStarting?.Invoke();
         };
-        webView.NavigationCompleted += (_, args) =>
+        view.NavigationCompleted += id =>
         {
             // A completion for an older navigation (e.g. the implicit
-            // about:blank load right after CoreWebView2 creation) must not
-            // mark the messenger ready while the real page is still loading.
-            if (args.NavigationId != _currentNavigationId)
+            // about:blank load right after creation) must not mark the
+            // messenger ready while the real page is still loading.
+            if (id == _currentNavigationId)
             {
-                return;
+                ConfirmReady();
             }
-
-            ConfirmReady();
         };
     }
 
     /// <summary>Raised when a new navigation starts (e.g. skin reload), so
     /// page-scoped bridge state can be reset.</summary>
     public event Action? NavigationStarting;
+
+    /// <summary>Raised before queued messages are delivered to a page that can now receive them.</summary>
+    public event Action? Ready;
 
     /// <summary>
     /// Handles the page-side bootstrap's "bridgeHello" ping. Receiving any
@@ -56,7 +57,7 @@ public sealed class WebViewMessenger
     /// </summary>
     public bool TryHandleHello(string messageJson)
     {
-        if (!messageJson.Contains("\"bridgeHello\"", StringComparison.Ordinal))
+        if (!messageJson.StartsWith("{\"bridgeHello\"", StringComparison.Ordinal))
         {
             return false;
         }
@@ -67,8 +68,14 @@ public sealed class WebViewMessenger
 
     private void ConfirmReady()
     {
+        var first = !_ready;
         _ready = true;
-        _webView.PostWebMessageAsJson(BridgeReadyMessage);
+        _view.PostJson(BridgeReadyMessage);
+        if (first)
+        {
+            Ready?.Invoke();
+        }
+
         if (_queue.Count == 0)
         {
             return;
@@ -78,18 +85,19 @@ public sealed class WebViewMessenger
         _queue.Clear();
         foreach (var message in pending)
         {
-            _webView.PostWebMessageAsJson(message);
+            _view.PostJson(message);
         }
     }
 
     public void Post(string messageJson)
     {
-        if (!_ready)
+        if (_ready)
+        {
+            _view.PostJson(messageJson);
+        }
+        else
         {
             _queue.Add(messageJson);
-            return;
         }
-
-        _webView.PostWebMessageAsJson(messageJson);
     }
 }

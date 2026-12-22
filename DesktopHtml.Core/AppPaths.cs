@@ -10,11 +10,17 @@ public sealed record AppPaths(
     string BackupsDirectory,
     string WebViewUserDataDirectory)
 {
+    /// <summary>Points a second, isolated instance at its own data folder (testing, trying out skins).</summary>
+    public const string HomeVariable = "DESKTOP_HTML_HOME";
+
     public static AppPaths CreateDefault()
     {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "desktop-html");
+        var home = Environment.GetEnvironmentVariable(HomeVariable);
+        var root = !string.IsNullOrWhiteSpace(home)
+            ? Path.GetFullPath(home)
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "desktop-html");
 
         return new AppPaths(
             root,

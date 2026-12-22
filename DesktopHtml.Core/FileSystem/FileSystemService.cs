@@ -1,17 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.IO;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.Core.FileSystem;
 
 public sealed class FileSystemService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
-    };
-
     public bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
     public Task<string> ReadTextAsync(string path, CancellationToken cancellationToken = default) =>
@@ -32,7 +27,7 @@ public sealed class FileSystemService
     public async Task WriteJsonAsync(string path, JsonNode? value, CancellationToken cancellationToken = default)
     {
         EnsureParentDirectory(path);
-        await File.WriteAllTextAsync(path, value?.ToJsonString(JsonOptions) ?? "null", cancellationToken)
+        await File.WriteAllTextAsync(path, value?.ToJsonString(Json.Indented) ?? "null", cancellationToken)
             .ConfigureAwait(false);
     }
 

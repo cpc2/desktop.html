@@ -1,19 +1,20 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows;
-using System.Windows.Interop;
+using DesktopHtml.App.Native;
 using DesktopHtml.Core.Configuration;
 using DesktopHtml.Core.Logging;
 using DesktopHtml.Core.Monitors;
 using DesktopHtml.Core.Placement;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.App;
 
-public sealed class DesktopPlacementService
+internal sealed class DesktopPlacementService
 {
     private const string StageAPlacementMode = "behind-normal-windows";
     private const string WorkerWPlacementMode = "workerw";
+    private const int ShowNoActivate = 4;
     private const int GwlExStyle = -20;
     private const long WsExToolWindow = 0x00000080L;
     private const long WsExAppWindow = 0x00040000L;
@@ -33,15 +34,15 @@ public sealed class DesktopPlacementService
         _logService = logService;
     }
 
-    public PlacementApplyResult ApplyPlacement(MainWindow window, DesktopHtmlConfig config)
+    public PlacementApplyResult ApplyPlacement(SkinWindow window, DesktopHtmlConfig config)
     {
-        var handle = new WindowInteropHelper(window).Handle;
+        var handle = window.Handle;
         if (handle == IntPtr.Zero)
         {
             throw new InvalidOperationException("Window handle is not available for placement.");
         }
 
-        var targetBounds = ResolveTargetBounds(window.CurrentMonitor, config.Desktop.AvoidTaskbar);
+        var targetBounds = ResolveTargetBounds(window.Monitor, config.Desktop.AvoidTaskbar);
         var requestedMode = NormalizeMode(config.Desktop.PlacementMode);
         var fallbackMode = NormalizeFallbackMode(config.Desktop.FallbackPlacementMode);
         var appliedMode = requestedMode;
@@ -51,17 +52,18 @@ public sealed class DesktopPlacementService
 
         try
         {
-            if (window.WindowState == WindowState.Minimized)
+            if (Win32.IsIconic(handle))
             {
-                window.WindowState = WindowState.Normal;
+                Win32.ShowWindow(handle, ShowNoActivate);
             }
 
-            window.ShowInTaskbar = config.Desktop.ShowInTaskbar;
-            ApplyAltTabStyle(handle, config.Desktop.ShowInAltTab);
+            ApplySwitcherStyle(handle, config.Desktop.ShowInAltTab, config.Desktop.ShowInTaskbar);
             ApplyWindowBounds(handle, targetBounds);
 
+            window.PinnedToBottom = true;
             if (string.Equals(requestedMode, WorkerWPlacementMode, StringComparison.OrdinalIgnoreCase))
             {
+                window.PinnedToBottom = false;
                 var workerWResult = TryAttachToWorkerW(handle);
                 if (workerWResult.Attached)
                 {
@@ -73,6 +75,7 @@ public sealed class DesktopPlacementService
                 {
                     error = workerWResult.ErrorMessage;
                     appliedMode = fallbackMode;
+                    window.PinnedToBottom = true;
                     ApplyStageAPlacement(handle, targetBounds);
                     LogPlacementFallback(window, requestedMode, fallbackMode, targetBounds, error);
                 }
@@ -102,8 +105,13 @@ public sealed class DesktopPlacementService
             parentHandleHex ?? FormatHandle(NativeMethods.GetParent(handle)),
             error);
 
+        var changed = !_windowStates.TryGetValue(handle, out var previous) || previous != state;
         _windowStates[handle] = state;
-        LogPlacementApplied(window, state);
+        if (changed)
+        {
+            LogPlacementApplied(window, state);
+        }
+
         return new PlacementApplyResult(appliedMode, targetBounds, attachedToWorkerW, error);
     }
 
@@ -114,18 +122,11 @@ public sealed class DesktopPlacementService
     /// A window that covers the whole monitor then counts as a fullscreen app, and the taskbar hides behind it
     /// whenever it has focus.
     /// </summary>
-    public bool IsOutOfPlace(MainWindow window, DesktopHtmlConfig config)
+    public bool IsOutOfPlace(SkinWindow window, DesktopHtmlConfig config)
     {
-        var handle = new WindowInteropHelper(window).Handle;
-        var monitorId = window.MonitorId;
-        if (handle == IntPtr.Zero || monitorId is null || string.Equals(monitorId, "span", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var monitor = new MonitorService().GetMonitors()
-            .FirstOrDefault(candidate => string.Equals(candidate.Id, monitorId, StringComparison.OrdinalIgnoreCase));
-        if (monitor is null || !NativeMethods.GetWindowRect(handle, out var rect))
+        var handle = window.Handle;
+        var monitor = window.Monitor;
+        if (handle == IntPtr.Zero || monitor is null || !NativeMethods.GetWindowRect(handle, out var rect))
         {
             return false;
         }
@@ -134,25 +135,25 @@ public sealed class DesktopPlacementService
         return rect.Left != target.Left || rect.Top != target.Top || rect.Right != target.Right || rect.Bottom != target.Bottom;
     }
 
-    public PlacementApplyResult ApplyShowDesktopPlacement(MainWindow window, DesktopHtmlConfig config)
+    public PlacementApplyResult ApplyShowDesktopPlacement(SkinWindow window, DesktopHtmlConfig config)
     {
-        var handle = new WindowInteropHelper(window).Handle;
+        var handle = window.Handle;
         if (handle == IntPtr.Zero)
         {
             throw new InvalidOperationException("Window handle is not available for placement.");
         }
 
-        var targetBounds = ResolveTargetBounds(window.CurrentMonitor, config.Desktop.AvoidTaskbar);
+        var targetBounds = ResolveTargetBounds(window.Monitor, config.Desktop.AvoidTaskbar);
 
         try
         {
-            if (window.WindowState == WindowState.Minimized)
+            if (Win32.IsIconic(handle))
             {
-                window.WindowState = WindowState.Normal;
+                Win32.ShowWindow(handle, ShowNoActivate);
             }
 
-            window.ShowInTaskbar = config.Desktop.ShowInTaskbar;
-            ApplyAltTabStyle(handle, config.Desktop.ShowInAltTab);
+            ApplySwitcherStyle(handle, config.Desktop.ShowInAltTab, config.Desktop.ShowInTaskbar);
+            window.PinnedToBottom = false;
             ApplyWindowBounds(handle, targetBounds);
             ApplyShowDesktopZOrder(handle, targetBounds);
 
@@ -188,7 +189,7 @@ public sealed class DesktopPlacementService
         }
     }
 
-    public PlacementDiagnostics BuildDiagnostics(DesktopHtmlConfig config, IEnumerable<MainWindow> windows)
+    public PlacementDiagnostics BuildDiagnostics(DesktopHtmlConfig config, IEnumerable<SkinWindow> windows)
     {
         var monitorService = new MonitorService();
         var monitors = monitorService.GetMonitors();
@@ -241,12 +242,10 @@ public sealed class DesktopPlacementService
             LastPlacementReapplyReason);
     }
 
+    /// <summary>Drops the record of a closed window.</summary>
+    public void Forget(IntPtr handle) => _windowStates.Remove(handle);
+
     public ShellSnapshot CaptureShellSnapshot() => CreateShellSnapshot(DiscoverShellWindows());
-
-    public bool IsShellReady() => CaptureShellSnapshot().IsReady;
-
-    public bool HasShellChanged(ShellSnapshot? previousSnapshot) =>
-        CaptureShellSnapshot().HasChanged(previousSnapshot);
 
     public async Task<ShellSnapshot> WaitForShellReadyAsync(
         TimeSpan timeout,
@@ -332,9 +331,9 @@ public sealed class DesktopPlacementService
             diagnostics.WallpaperWorkerW?.HandleHex,
             diagnostics.WorkerWs.Count);
 
-    private HostWindowDiagnostics? CreateHostWindowDiagnostics(MainWindow window, DesktopHtmlConfig config)
+    private HostWindowDiagnostics? CreateHostWindowDiagnostics(SkinWindow window, DesktopHtmlConfig config)
     {
-        var handle = new WindowInteropHelper(window).Handle;
+        var handle = window.Handle;
         if (handle == IntPtr.Zero)
         {
             return null;
@@ -342,7 +341,7 @@ public sealed class DesktopPlacementService
 
         if (!_windowStates.TryGetValue(handle, out var state))
         {
-            var bounds = ResolveTargetBounds(window.CurrentMonitor, config.Desktop.AvoidTaskbar);
+            var bounds = ResolveTargetBounds(window.Monitor, config.Desktop.AvoidTaskbar);
             state = new PlacementState(
                 FormatHandle(handle),
                 window.MonitorId,
@@ -466,12 +465,12 @@ public sealed class DesktopPlacementService
         return windows;
     }
 
-    private static void ApplyAltTabStyle(IntPtr handle, bool showInAltTab)
+    private static void ApplySwitcherStyle(IntPtr handle, bool showInAltTab, bool showInTaskbar)
     {
         var style = NativeMethods.GetWindowLongPtr(handle, GwlExStyle);
         var styleValue = style.ToInt64();
         styleValue = showInAltTab
-            ? styleValue & ~WsExToolWindow
+            ? (styleValue & ~(WsExToolWindow | WsExAppWindow)) | (showInTaskbar ? WsExAppWindow : 0)
             : (styleValue | WsExToolWindow) & ~WsExAppWindow;
         NativeMethods.SetWindowLongPtr(handle, GwlExStyle, new IntPtr(styleValue));
         NativeMethods.SetWindowPos(
@@ -490,11 +489,9 @@ public sealed class DesktopPlacementService
 
     /// <summary>
     /// Positions the window via SetWindowPos because the target bounds are
-    /// physical pixels; WPF's Left/Top/Width/Height are DIPs and would land
-    /// wrong on any monitor whose scale factor is not 100%. Moving onto a
-    /// monitor with a different DPI raises WM_DPICHANGED mid-move and WPF's
-    /// default handling can replace the rectangle with the OS-suggested one,
-    /// so the bounds are asserted a second time when they did not stick.
+    /// physical pixels. Moving onto a monitor with a different DPI can make
+    /// Windows adjust the rectangle mid-move, so the bounds are asserted a
+    /// second time when they did not stick.
     /// </summary>
     private static void ApplyWindowBounds(IntPtr handle, DesktopRectangle targetBounds)
     {
@@ -616,7 +613,7 @@ public sealed class DesktopPlacementService
         }
     }
 
-    private static DesktopRectangle ResolveTargetBounds(MonitorSnapshot? monitor, bool avoidTaskbar)
+    public static DesktopRectangle ResolveTargetBounds(MonitorSnapshot? monitor, bool avoidTaskbar)
     {
         if (monitor is not null)
         {
@@ -630,12 +627,7 @@ public sealed class DesktopPlacementService
             return MonitorBoundsResolver.SelectTargetBounds(primaryMonitor, avoidTaskbar);
         }
 
-        var area = avoidTaskbar ? SystemParameters.WorkArea : new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
-        return new DesktopRectangle(
-            (int)Math.Round(area.Left),
-            (int)Math.Round(area.Top),
-            (int)Math.Round(area.Width),
-            (int)Math.Round(area.Height));
+        return new DesktopRectangle(0, 0, NativeMethods.GetSystemMetrics(0), NativeMethods.GetSystemMetrics(1));
     }
 
     private static string NormalizeMode(string? mode)
@@ -699,52 +691,44 @@ public sealed class DesktopPlacementService
             : IntPtr.Zero;
     }
 
-    private void LogPlacementApplied(MainWindow window, PlacementState state)
+    private void LogPlacementApplied(SkinWindow window, PlacementState state)
     {
-        _ = (_logService?.InfoAsync("placement", "Desktop placement applied.", new
-        {
-            monitorId = window.MonitorId,
-            state.RequestedPlacementMode,
-            state.AppliedPlacementMode,
-            state.TargetBounds,
-            state.WorkerWAttached,
-            state.LastPlacementError
-        }) ?? Task.CompletedTask);
+        _ = (_logService?.InfoAsync("placement", "Desktop placement applied.", Json.Obj(
+            ("monitorId", window.MonitorId),
+            ("appliedPlacementMode", state.AppliedPlacementMode),
+            ("targetBounds", state.TargetBounds),
+            ("lastPlacementError", state.LastPlacementError))) ?? Task.CompletedTask);
     }
 
     private void LogPlacementFallback(
-        MainWindow window,
+        SkinWindow window,
         string requestedMode,
         string fallbackMode,
         DesktopRectangle targetBounds,
         string? error)
     {
-        _ = (_logService?.WarningAsync("placement", "Desktop placement fell back.", new
-        {
-            monitorId = window.MonitorId,
-            requestedMode,
-            fallbackMode,
-            targetBounds,
-            error
-        }) ?? Task.CompletedTask);
+        _ = (_logService?.WarningAsync("placement", "Desktop placement fell back.", Json.Obj(
+            ("monitorId", window.MonitorId),
+            ("requestedMode", requestedMode),
+            ("fallbackMode", fallbackMode),
+            ("targetBounds", targetBounds),
+            ("error", error))) ?? Task.CompletedTask);
     }
 
     private void LogPlacementFailure(
-        MainWindow window,
+        SkinWindow window,
         string requestedMode,
         string fallbackMode,
         DesktopRectangle targetBounds,
         Exception exception)
     {
-        _ = (_logService?.ErrorAsync("placement", "Desktop placement failed.", new
-        {
-            monitorId = window.MonitorId,
-            requestedMode,
-            fallbackMode,
-            targetBounds,
-            error = exception.Message,
-            type = exception.GetType().Name
-        }) ?? Task.CompletedTask);
+        _ = (_logService?.ErrorAsync("placement", "Desktop placement failed.", Json.Obj(
+            ("monitorId", window.MonitorId),
+            ("requestedMode", requestedMode),
+            ("fallbackMode", fallbackMode),
+            ("targetBounds", targetBounds),
+            ("error", exception.Message),
+            ("type", exception.GetType().Name))) ?? Task.CompletedTask);
     }
 
     private sealed record PlacementState(
@@ -786,6 +770,9 @@ public sealed class DesktopPlacementService
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern int GetWindowTextLength(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int index);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr GetParent(IntPtr handle);
@@ -844,62 +831,6 @@ public sealed class DesktopPlacementService
             out IntPtr result);
     }
 }
-
-public sealed record PlacementDiagnostics(
-    string ConfiguredPlacementMode,
-    string FallbackPlacementMode,
-    bool AvoidTaskbar,
-    bool ShowInAltTab,
-    bool ShowInTaskbar,
-    IReadOnlyList<MonitorSnapshot> Monitors,
-    ShellWindowDiagnostics ShellWindows,
-    IReadOnlyList<HostWindowDiagnostics> HostWindows,
-    bool WorkerWAttachmentAvailable,
-    ShellSnapshot ShellSnapshot,
-    bool ShellReady,
-    string ShellSignature,
-    DateTimeOffset? LastPlacementReapplyUtc,
-    string? LastPlacementReapplyReason);
-
-public sealed record PlacementReapplyResult(
-    bool Reapplied,
-    string Reason,
-    int WindowCount,
-    DateTimeOffset TimestampUtc,
-    ShellSnapshot ShellSnapshot);
-
-public sealed record ShellWindowDiagnostics(
-    WindowInfo? Progman,
-    WindowInfo? ShellDllDefView,
-    IReadOnlyList<WindowInfo> WorkerWs,
-    WindowInfo? WallpaperWorkerW);
-
-public sealed record WindowInfo(
-    long Handle,
-    string HandleHex,
-    string ClassName,
-    string Title,
-    long? ParentHandle,
-    string? ParentHandleHex);
-
-public sealed record HostWindowDiagnostics(
-    string Handle,
-    string? MonitorId,
-    string Title,
-    DesktopRectangle TargetBounds,
-    DesktopRectangle? ActualBounds,
-    string RequestedPlacementMode,
-    string AppliedPlacementMode,
-    bool IsTopmost,
-    bool WorkerWAttached,
-    string? ParentHandle,
-    string? LastPlacementError);
-
-public sealed record PlacementApplyResult(
-    string AppliedPlacementMode,
-    DesktopRectangle TargetBounds,
-    bool WorkerWAttached,
-    string? Error);
 
 [Flags]
 internal enum SetWindowPosFlags : uint

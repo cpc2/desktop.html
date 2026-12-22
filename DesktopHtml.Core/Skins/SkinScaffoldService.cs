@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.Core.Skins;
 
@@ -8,13 +9,9 @@ public sealed record SkinScaffoldResult(
     string Directory,
     IReadOnlyList<string> Files);
 
-public sealed class SkinScaffoldService
+public sealed class SkinScaffoldService(string? bundledSkins = null)
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
-    };
+    private readonly string _bundledSkins = bundledSkins ?? BundledSkins.DefaultSource;
 
     public async Task<SkinScaffoldResult> ScaffoldAsync(
         string skinId,
@@ -35,6 +32,17 @@ public sealed class SkinScaffoldService
         Directory.CreateDirectory(fullDirectory);
 
         var files = CreateTemplateFiles(normalizedId, normalizedTemplate);
+        files["desktop.d.ts"] = ReadResource("desktop.d.ts");
+        files["AGENTS.md"] = ReadResource("AGENTS.md");
+
+        var names = new List<string>();
+        if (BundledSkins.FindTemplate(normalizedTemplate, _bundledSkins) is { } bundled)
+        {
+            SkinStore.CopyDirectory(bundled, fullDirectory);
+            names.AddRange(Directory.EnumerateFiles(bundled, "*", SearchOption.AllDirectories)
+                .Select(file => Path.GetRelativePath(bundled, file)));
+        }
+
         foreach (var file in files)
         {
             var path = Path.Combine(fullDirectory, file.Key);
@@ -42,13 +50,21 @@ public sealed class SkinScaffoldService
             await File.WriteAllTextAsync(path, file.Value, cancellationToken).ConfigureAwait(false);
         }
 
-        return new SkinScaffoldResult(normalizedId, normalizedTemplate, fullDirectory, files.Keys.ToArray());
+        return new SkinScaffoldResult(normalizedId, normalizedTemplate, fullDirectory, names.Union(files.Keys).ToArray());
     }
 
-    private static Dictionary<string, string> CreateTemplateFiles(string skinId, string template)
+    private static string ReadResource(string name)
+    {
+        using var stream = typeof(SkinScaffoldService).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"Missing embedded file {name}.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private Dictionary<string, string> CreateTemplateFiles(string skinId, string template)
     {
         var name = ToDisplayName(skinId);
-        var manifest = JsonSerializer.Serialize(new SkinManifest
+        var manifest = Json.Serialize(new SkinManifest
         {
             Id = skinId,
             Name = name,
@@ -64,7 +80,17 @@ public sealed class SkinScaffoldService
                 Network = true,
                 RawExecution = true
             }
-        }, JsonOptions);
+        }, indented: true);
+
+        if (BundledSkins.FindTemplate(template, _bundledSkins) is { } bundled)
+        {
+            var original = JsonSerializer.Deserialize(
+                File.ReadAllText(Path.Combine(bundled, "manifest.json")), Json.Info<SkinManifest>(Json.Lenient))!;
+            original.Id = skinId;
+            original.Name = name;
+            original.Version = "0.1.0";
+            return new Dictionary<string, string> { ["manifest.json"] = Json.Serialize(original, indented: true) + Environment.NewLine };
+        }
 
         if (template == "rabbits")
         {
@@ -82,7 +108,7 @@ public sealed class SkinScaffoldService
         {
             ["manifest.json"] = manifest + Environment.NewLine,
             ["index.html"] = CreateHtml(name, template),
-            ["style.css"] = CreateCss(template),
+            ["style.css"] = CreateCss(),
             ["script.js"] = CreateScript(template)
         };
     }
@@ -537,15 +563,9 @@ theme.start().catch(error => {
 </html>
 """;
 
-    private static string CreateCss(string template)
+    private static string CreateCss()
     {
-        var accent = template switch
-        {
-            "classic" => "#8fd14f",
-            "launcher" => "#7db8ff",
-            "dashboard" => "#f5c26b",
-            _ => "#75d6c9"
-        };
+        const string accent = "#75d6c9";
 
         return $$"""
 :root {
@@ -669,12 +689,13 @@ refresh().catch(error => {
         return normalized;
     }
 
-    private static string NormalizeTemplate(string template)
+    private string NormalizeTemplate(string template)
     {
         var normalized = string.IsNullOrWhiteSpace(template) ? "blank" : template.Trim().ToLowerInvariant();
-        if (normalized is not ("blank" or "classic" or "launcher" or "dashboard" or "rabbits"))
+        string[] known = ["blank", "rabbits", .. BundledSkins.TemplateNames(_bundledSkins)];
+        if (!known.Contains(normalized))
         {
-            throw new InvalidOperationException("Template must be one of: blank, classic, launcher, dashboard, rabbits.");
+            throw new InvalidOperationException($"Template must be one of: {string.Join(", ", known)}.");
         }
 
         return normalized;

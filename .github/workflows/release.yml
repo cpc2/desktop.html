@@ -18,7 +18,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 9.0.x
 
       - name: Compute version from tag
         id: version
@@ -33,7 +33,7 @@ jobs:
       - name: Publish
         run: >
           dotnet publish .\DesktopHtml.App\DesktopHtml.App.csproj
-          -c Release -r win-x64 --self-contained false
+          -c Release -r win-x64
           -o .\publish
           -p:Version=${{ steps.version.outputs.version }}
 
@@ -59,7 +59,6 @@ jobs:
           --icon .\DesktopHtml.App\Assets\app.ico
           --packTitle "desktop.html"
           --packAuthors "cpc2"
-          --framework net8.0-x64-desktop
           --outputDir .\releases
 
       - name: Upload GitHub release

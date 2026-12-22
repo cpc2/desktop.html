@@ -124,7 +124,7 @@ public sealed class SkinStore
         DesktopHtmlConfig config,
         CancellationToken cancellationToken = default)
     {
-        var skinId = config.Skins.ActiveSkinId ?? SampleSkinConstants.Id;
+        var skinId = config.Skins.ActiveSkinId ?? BundledSkins.DefaultId;
         var entry = string.IsNullOrWhiteSpace(config.Skins.Entry) ? "index.html" : config.Skins.Entry;
         return await ResolveAsync(skinId, entry, cancellationToken).ConfigureAwait(false);
     }
@@ -149,7 +149,7 @@ public sealed class SkinStore
         CancellationToken cancellationToken = default)
     {
         var skinId = string.IsNullOrWhiteSpace(config.Skins.Spanning.SkinId)
-            ? config.Skins.ActiveSkinId ?? SampleSkinConstants.Id
+            ? config.Skins.ActiveSkinId ?? BundledSkins.DefaultId
             : config.Skins.Spanning.SkinId;
 
         var entry = string.IsNullOrWhiteSpace(config.Skins.Spanning.Entry)
@@ -317,7 +317,7 @@ public sealed class SkinStore
         Directory.Delete(directory, recursive: true);
     }
 
-    private static void CopyDirectory(string sourceDirectory, string targetDirectory)
+    internal static void CopyDirectory(string sourceDirectory, string targetDirectory)
     {
         Directory.CreateDirectory(targetDirectory);
 

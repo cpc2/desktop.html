@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-html.vitrail",
+  "name": "Vitrail",
+  "version": "1.0.0",
+  "author": "desktop.html",
+  "description": "A leaded glass window built around your Desktop. Each item is a painted roundel in the rays of a sun that tells the time; the glass turns from noon blue to ember to moonlight as the day goes by, and the light behind it follows your pointer.",
+  "entry": "index.html",
+  "entries": { "main": "index.html" },
+  "minimumDesktopHtmlVersion": "0.1.0",
+  "permissions": { "fullTrust": true, "network": false, "rawExecution": true }
+}

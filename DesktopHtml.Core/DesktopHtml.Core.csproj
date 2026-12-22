@@ -1,9 +1,19 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The host is compiled to native code, so reflection-based APIs must fail the build here. -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <WarningsAsErrors>$(WarningsAsErrors);IL2026;IL2067;IL2070;IL2072;IL2075;IL2090;IL2091;IL3050;IL3051</WarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Written into every scaffolded skin for the agent or person who works on it. -->
+    <EmbeddedResource Include="Skins\Templates\*" LogicalName="%(Filename)%(Extension)" />
+    <None Remove="Skins\Templates\*" />
+  </ItemGroup>
 
 </Project>

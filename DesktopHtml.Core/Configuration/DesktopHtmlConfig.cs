@@ -10,6 +10,16 @@ public sealed class DesktopHtmlConfig
     public DesktopSettings Desktop { get; set; } = new();
     public PerformanceSettings Performance { get; set; } = new();
     public SkinSettings Skins { get; set; } = new();
+
+    /// <summary>Replaces the settings of an instance that others hold on to.</summary>
+    public void CopyTo(DesktopHtmlConfig target)
+    {
+        target.SchemaVersion = SchemaVersion;
+        target.App = App;
+        target.Desktop = Desktop;
+        target.Performance = Performance;
+        target.Skins = Skins;
+    }
 }
 
 public sealed class AppSettings
@@ -39,7 +49,7 @@ public sealed class PerformanceSettings
 public sealed class SkinSettings
 {
     public string ActiveMode { get; set; } = "single-monitor";
-    public string? ActiveSkinId { get; set; } = SampleSkinConstants.Id;
+    public string? ActiveSkinId { get; set; } = BundledSkins.DefaultId;
     public string Entry { get; set; } = "index.html";
     public Dictionary<string, MonitorSkinAssignment> PerMonitor { get; set; } = new();
     public SpanningSkinAssignment Spanning { get; set; } = new();

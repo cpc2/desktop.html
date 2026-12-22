@@ -1,124 +1,67 @@
 using System.Runtime.InteropServices;
-using System.Windows.Interop;
+using DesktopHtml.App.Native;
 
 namespace DesktopHtml.App;
 
 /// <summary>
-/// System-wide hotkeys for skins via RegisterHotKey and a hidden message-only
-/// window. Must be created on the UI thread (needs its message pump).
-/// Registrations are owned by callers (the bridge dispatcher scopes them to
-/// the page and releases them on reload).
+/// System-wide hotkeys for skins via RegisterHotKey. Registrations are owned
+/// by callers (the bridge dispatcher scopes them to the page and releases them
+/// on reload). UI thread only.
 /// </summary>
-public sealed class HotkeyService : IDisposable
+internal sealed class HotkeyService
 {
-    private const int WM_HOTKEY = 0x0312;
-    private const uint MOD_ALT = 0x0001;
-    private const uint MOD_CONTROL = 0x0002;
-    private const uint MOD_SHIFT = 0x0004;
-    private const uint MOD_WIN = 0x0008;
-    private const uint MOD_NOREPEAT = 0x4000;
-    private static readonly IntPtr HWND_MESSAGE = new(-3);
+    private const uint ModAlt = 0x0001;
+    private const uint ModControl = 0x0002;
+    private const uint ModShift = 0x0004;
+    private const uint ModWin = 0x0008;
+    private const uint ModNoRepeat = 0x4000;
+    private const int ErrorHotkeyAlreadyRegistered = 1409;
 
-    public static HotkeyService? Instance { get; private set; }
-
-    private readonly HwndSource _source;
     private readonly Dictionary<int, Action> _handlers = new();
     private int _nextId = 1;
 
-    public static HotkeyService Initialize()
+    public HotkeyService()
     {
-        Instance ??= new HotkeyService();
-        return Instance;
-    }
-
-    private HotkeyService()
-    {
-        _source = new HwndSource(new HwndSourceParameters("desktop-html-hotkeys")
+        UiThread.SystemMessage += (message, wParam, _) =>
         {
-            Width = 0,
-            Height = 0,
-            WindowStyle = 0,
-            ParentWindow = HWND_MESSAGE
-        });
-        _source.AddHook(WndProc);
+            if (message == Win32.WmHotkey && _handlers.TryGetValue((int)wParam, out var pressed))
+            {
+                pressed();
+            }
+        };
     }
 
     /// <summary>Registers a hotkey. Throws when the combination is taken.</summary>
     public int Register(IReadOnlyList<string> modifiers, string key, Action pressed)
     {
-        var mods = MOD_NOREPEAT;
+        var flags = ModNoRepeat;
         foreach (var modifier in modifiers)
         {
-            mods |= modifier.ToLowerInvariant() switch
+            flags |= modifier.ToLowerInvariant() switch
             {
-                "alt" => MOD_ALT,
-                "ctrl" or "control" => MOD_CONTROL,
-                "shift" => MOD_SHIFT,
-                "win" or "meta" or "super" => MOD_WIN,
+                "alt" => ModAlt,
+                "ctrl" or "control" => ModControl,
+                "shift" => ModShift,
+                "win" or "meta" or "super" => ModWin,
                 _ => throw new InvalidOperationException($"Unknown hotkey modifier '{modifier}'. Use ctrl, alt, shift, or win.")
             };
         }
 
-        var virtualKey = ParseKey(key);
-        return System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        var id = _nextId++;
+        if (!RegisterHotKey(UiThread.ServiceWindowHandle, id, flags, ParseKey(key)))
         {
-            var id = _nextId++;
-            if (!RegisterHotKey(_source.Handle, id, mods, virtualKey))
-            {
-                var error = Marshal.GetLastWin32Error();
-                throw new InvalidOperationException(error == 1409
-                    ? $"Hotkey '{string.Join("+", modifiers)}+{key}' is already registered by another application."
-                    : $"Hotkey registration failed (error {error}).");
-            }
-
-            _handlers[id] = pressed;
-            return id;
-        });
-    }
-
-    public bool Unregister(int hotkeyId)
-    {
-        return System.Windows.Application.Current.Dispatcher.Invoke(() =>
-        {
-            if (!_handlers.Remove(hotkeyId))
-            {
-                return false;
-            }
-
-            UnregisterHotKey(_source.Handle, hotkeyId);
-            return true;
-        });
-    }
-
-    public void Dispose()
-    {
-        foreach (var id in _handlers.Keys.ToArray())
-        {
-            UnregisterHotKey(_source.Handle, id);
+            var error = Marshal.GetLastWin32Error();
+            throw new InvalidOperationException(error == ErrorHotkeyAlreadyRegistered
+                ? $"Hotkey '{string.Join("+", modifiers)}+{key}' is already registered by another application."
+                : $"Hotkey registration failed (error {error}).");
         }
 
-        _handlers.Clear();
-        _source.RemoveHook(WndProc);
-        _source.Dispose();
-        Instance = null;
+        _handlers[id] = pressed;
+        return id;
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (msg == WM_HOTKEY && _handlers.TryGetValue((int)wParam, out var pressed))
-        {
-            handled = true;
-            try
-            {
-                pressed();
-            }
-            catch
-            {
-            }
-        }
-
-        return IntPtr.Zero;
-    }
+    public bool Unregister(int hotkeyId) =>
+        _handlers.Remove(hotkeyId) && UnregisterHotKey(UiThread.ServiceWindowHandle, hotkeyId);
 
     private static uint ParseKey(string key)
     {
@@ -163,8 +106,8 @@ public sealed class HotkeyService : IDisposable
     }
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint virtualKey);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    private static extern bool UnregisterHotKey(nint window, int id);
 }

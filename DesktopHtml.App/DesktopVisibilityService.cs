@@ -1,211 +1,268 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
-using System.Windows.Threading;
+using DesktopHtml.App.Native;
 using DesktopHtml.Core.Monitors;
 
 namespace DesktopHtml.App;
 
 /// <summary>
-/// Detects when the desktop surface is fully covered by a maximized or
-/// fullscreen window, so skins can pause animation work nobody can see.
-/// Event-driven (WinEvent hooks on foreground / move-size / minimize), no
-/// polling: window events are debounced and covering rects recomputed only
-/// then. Must be created on the UI thread (the hook needs a message pump).
+/// Knows whether each desktop surface is hidden behind other windows, so the
+/// host can stop rendering pixels nobody sees. Window events trigger a
+/// recount; while a surface is covered, the covering windows themselves are
+/// watched so uncovering it is noticed at once. Changes that raise no event
+/// (such as a window maximized by its own button) are caught by the host's
+/// periodic <see cref="Refresh"/>. UI thread only.
 /// </summary>
-public sealed class DesktopVisibilityService : IDisposable
+internal sealed unsafe class DesktopVisibilityService : IDisposable
 {
-    private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
-    private const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
-    private const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
-    private const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
-    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
-    private const int DWMWA_CLOAKED = 14;
+    private const uint EventForeground = 0x0003;
+    private const uint EventMoveSizeEnd = 0x000B;
+    private const uint EventMinimizeStart = 0x0016;
+    private const uint EventMinimizeEnd = 0x0017;
+    private const uint EventObjectDestroy = 0x8001;
+    private const uint EventObjectHide = 0x8003;
+    private const uint EventObjectLocationChange = 0x800B;
+    private const uint EventObjectCloaked = 0x8017;
+    private const uint EventObjectUncloaked = 0x8018;
+    private const int DwmExtendedFrameBounds = 9;
+    private const int DwmCloaked = 14;
+    private const int GwlExStyle = -20;
 
-    public static DesktopVisibilityService? Instance { get; private set; }
+    // Shell surfaces that span the screen without hiding the wallpaper.
+    private static readonly HashSet<string> ShellClasses = new(StringComparer.Ordinal)
+    {
+        "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
+        "MultitaskingViewFrame", "TaskSwitcherWnd", "ForegroundStaging", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"
+    };
 
-    private readonly List<IntPtr> _hooks = new();
-    // The delegate must outlive the hooks or the GC collects the callback.
-    private readonly WinEventDelegate _callback;
-    private readonly DispatcherTimer _debounce;
-    private readonly int _ownProcessId = Environment.ProcessId;
-    private RECT[] _coveringRects = [];
+    // While one of these has focus, windows are miniatures and the desktop shows between them.
+    private static readonly HashSet<string> TaskViewClasses = new(StringComparer.Ordinal)
+    {
+        "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskSwitcherWnd"
+    };
 
-    /// <summary>Raised (debounced, on the UI thread) when the set of covering
-    /// windows may have changed.</summary>
+    private static DesktopVisibilityService? _instance;
+
+    private readonly Func<IEnumerable<DesktopRectangle>> _surfaces;
+    private readonly List<nint> _hooks = new();
+    private readonly List<nint> _coverHooks = new();
+    private readonly UiTimer _debounce;
+    private readonly HashSet<nint> _coveringWindows = new();
+    private readonly Dictionary<DesktopRectangle, bool> _covered = new();
+
+    public DesktopVisibilityService(Func<IEnumerable<DesktopRectangle>> surfaces)
+    {
+        _instance = this;
+        _surfaces = surfaces;
+        _debounce = new UiTimer(() =>
+        {
+            _debounce!.Stop();
+            Refresh();
+        });
+
+        Hook(_hooks, EventForeground, EventForeground);
+        Hook(_hooks, EventMoveSizeEnd, EventMoveSizeEnd);
+        Hook(_hooks, EventMinimizeStart, EventMinimizeEnd);
+        Hook(_hooks, EventObjectCloaked, EventObjectUncloaked);
+    }
+
+    /// <summary>Raised when any surface became covered or visible.</summary>
     public event Action? Changed;
 
-    public static DesktopVisibilityService Initialize()
-    {
-        Instance ??= new DesktopVisibilityService();
-        return Instance;
-    }
+    public bool IsCovered(DesktopRectangle surface) => _covered.GetValueOrDefault(surface);
 
-    private DesktopVisibilityService()
+    public void Refresh()
     {
-        _callback = OnWinEvent;
-        _debounce = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(250)
-        };
-        _debounce.Tick += (_, _) =>
-        {
-            _debounce.Stop();
-            Recompute();
-        };
+        var surfaces = _surfaces().Distinct().ToArray();
+        var previous = new Dictionary<DesktopRectangle, bool>(_covered);
+        var previousWindows = _coveringWindows.ToHashSet();
+        _covered.Clear();
+        _coveringWindows.Clear();
 
-        Hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
-        Hook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND);
-        Hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
-        Recompute();
-    }
-
-    /// <summary>True when some covering window fully contains the monitor.</summary>
-    public bool IsMonitorOccluded(DesktopRectangle monitorBounds)
-    {
-        foreach (var rect in _coveringRects)
+        var handles = new List<nint>();
+        var rectangles = new List<DesktopRectangle>();
+        if (!TaskViewClasses.Contains(Win32.GetClassName(Win32.GetForegroundWindow())))
         {
-            if (rect.Left <= monitorBounds.Left && rect.Top <= monitorBounds.Top &&
-                rect.Right >= monitorBounds.Right && rect.Bottom >= monitorBounds.Bottom)
+            CollectOpaqueWindows(handles, rectangles);
+        }
+
+        foreach (var surface in surfaces)
+        {
+            var needed = CoverageCalculator.CountNeededToCover(surface, rectangles);
+            _covered[surface] = needed is not null;
+            for (var i = 0; i < needed; i++)
             {
-                return true;
+                if (Intersects(surface, rectangles[i]))
+                {
+                    _coveringWindows.Add(handles[i]);
+                }
             }
         }
 
-        return false;
+        if (!previousWindows.SetEquals(_coveringWindows))
+        {
+            WatchCoveringWindows();
+        }
+
+        if (surfaces.Any(surface => previous.GetValueOrDefault(surface) != _covered[surface]))
+        {
+            Changed?.Invoke();
+        }
     }
 
     public void Dispose()
     {
-        foreach (var hook in _hooks)
+        Unhook(_hooks);
+        Unhook(_coverHooks);
+        _debounce.Stop();
+        _instance = null;
+    }
+
+    private static bool Intersects(DesktopRectangle a, DesktopRectangle b) =>
+        a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
+
+    private void WatchCoveringWindows()
+    {
+        Unhook(_coverHooks);
+        foreach (var thread in _coveringWindows
+            .Select(window => (Thread: Win32.GetWindowThreadProcessId(window, out var process), Process: process))
+            .Where(owner => owner.Thread != 0)
+            .Distinct())
+        {
+            Hook(_coverHooks, EventObjectDestroy, EventObjectHide, thread.Process, thread.Thread);
+            Hook(_coverHooks, EventObjectLocationChange, EventObjectLocationChange, thread.Process, thread.Thread);
+        }
+    }
+
+    private void OnEvent(uint eventType, nint window, int objectId)
+    {
+        if (eventType is >= EventObjectDestroy and <= EventObjectLocationChange)
+        {
+            // Object events also describe carets, controls, and the cursor.
+            if (objectId == 0 && _coveringWindows.Contains(window))
+            {
+                Refresh();
+            }
+
+            return;
+        }
+
+        if (objectId == 0 || eventType < EventObjectDestroy)
+        {
+            if (_coveringWindows.Count > 0)
+            {
+                Refresh(); // something may just have been revealed: do not wait
+            }
+
+            _debounce.Start(TimeSpan.FromMilliseconds(250));
+        }
+    }
+
+    private static void CollectOpaqueWindows(List<nint> handles, List<DesktopRectangle> rectangles)
+    {
+        var state = GCHandle.Alloc((handles, rectangles));
+        try
+        {
+            EnumWindows(&OnWindow, GCHandle.ToIntPtr(state));
+        }
+        finally
+        {
+            state.Free();
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static int OnWindow(nint window, nint parameter)
+    {
+        var (handles, rectangles) = ((List<nint>, List<DesktopRectangle>))GCHandle.FromIntPtr(parameter).Target!;
+        if (TryGetOpaqueBounds(window, out var bounds))
+        {
+            handles.Add(window);
+            rectangles.Add(bounds);
+        }
+
+        return 1;
+    }
+
+    private static bool TryGetOpaqueBounds(nint window, out DesktopRectangle bounds)
+    {
+        bounds = new DesktopRectangle(0, 0, 0, 0);
+        if (!Win32.IsWindowVisible(window) || Win32.IsIconic(window))
+        {
+            return false;
+        }
+
+        // Layered and click-through windows are overlays; the desktop may show through them.
+        var style = (uint)Win32.GetWindowLongPtr(window, GwlExStyle);
+        if ((style & (Win32.WsExLayered | Win32.WsExTransparent)) != 0)
+        {
+            return false;
+        }
+
+        // Suspended store apps and windows on other virtual desktops are "visible" but cloaked.
+        int cloaked;
+        if (Win32.DwmGetWindowAttribute(window, DwmCloaked, &cloaked, sizeof(int)) >= 0 && cloaked != 0)
+        {
+            return false;
+        }
+
+        NativeRect rect;
+        if (Win32.DwmGetWindowAttribute(window, DwmExtendedFrameBounds, &rect, sizeof(NativeRect)) < 0
+            || rect.Width < 100 || rect.Height < 100)
+        {
+            return false;
+        }
+
+        Win32.GetWindowThreadProcessId(window, out var processId);
+        if (processId == Environment.ProcessId || ShellClasses.Contains(Win32.GetClassName(window)))
+        {
+            return false;
+        }
+
+        bounds = new DesktopRectangle(rect.Left, rect.Top, rect.Width, rect.Height);
+        return true;
+    }
+
+    private static void Hook(List<nint> hooks, uint first, uint last, uint process = 0, uint thread = 0)
+    {
+        var hook = SetWinEventHook(first, last, 0, &OnWinEvent, process, thread, 0);
+        if (hook != 0)
+        {
+            hooks.Add(hook);
+        }
+    }
+
+    private static void Unhook(List<nint> hooks)
+    {
+        foreach (var hook in hooks)
         {
             UnhookWinEvent(hook);
         }
 
-        _hooks.Clear();
-        _debounce.Stop();
-        Instance = null;
+        hooks.Clear();
     }
 
-    private void Hook(uint eventMin, uint eventMax)
+    [UnmanagedCallersOnly]
+    private static void OnWinEvent(nint hook, uint eventType, nint window, int objectId, int childId, uint thread, uint time)
     {
-        var hook = SetWinEventHook(eventMin, eventMax, IntPtr.Zero, _callback, 0, 0, WINEVENT_OUTOFCONTEXT);
-        if (hook != IntPtr.Zero)
+        try
         {
-            _hooks.Add(hook);
+            _instance?.OnEvent(eventType, window, objectId);
+        }
+        catch (Exception ex)
+        {
+            UiThread.ReportException(ex);
         }
     }
 
-    private void OnWinEvent(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint idEventThread, uint dwmsEventTime)
-    {
-        // Restart the debounce window on every event burst.
-        _debounce.Stop();
-        _debounce.Start();
-    }
-
-    private void Recompute()
-    {
-        var rects = new List<RECT>();
-        EnumWindows((hwnd, _) =>
-        {
-            if (IsCoveringCandidate(hwnd, out var rect))
-            {
-                rects.Add(rect);
-            }
-
-            return true;
-        }, IntPtr.Zero);
-
-        _coveringRects = rects.ToArray();
-        Changed?.Invoke();
-    }
-
-    private bool IsCoveringCandidate(IntPtr hwnd, out RECT rect)
-    {
-        rect = default;
-        if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
-        {
-            return false;
-        }
-
-        GetWindowThreadProcessId(hwnd, out var processId);
-        if (processId == _ownProcessId)
-        {
-            return false;
-        }
-
-        // Skip the shell's own full-screen surfaces (wallpaper hosts).
-        var className = new StringBuilder(64);
-        GetClassName(hwnd, className, className.Capacity);
-        var cls = className.ToString();
-        if (cls is "Progman" or "WorkerW")
-        {
-            return false;
-        }
-
-        // Skip DWM-cloaked windows (suspended UWP apps, other virtual desktops).
-        if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0)
-        {
-            return false;
-        }
-
-        if (!GetWindowRect(hwnd, out rect) || rect.Right - rect.Left < 200 || rect.Bottom - rect.Top < 200)
-        {
-            return false;
-        }
-
-        // Only windows that fully contain some monitor can occlude a desktop
-        // surface; anything smaller is ignored.
-        foreach (var monitor in new MonitorService().GetMonitors())
-        {
-            var bounds = monitor.Bounds;
-            if (rect.Left <= bounds.Left && rect.Top <= bounds.Top &&
-                rect.Right >= bounds.Right && rect.Bottom >= bounds.Bottom)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct RECT
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint idEventThread, uint dwmsEventTime);
+    [DllImport("user32.dll")]
+    private static extern nint SetWinEventHook(
+        uint first, uint last, nint module,
+        delegate* unmanaged<nint, uint, nint, int, int, uint, uint, void> procedure,
+        uint process, uint thread, uint flags);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+    private static extern bool UnhookWinEvent(nint hook);
 
     [DllImport("user32.dll")]
-    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
-
-    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(IntPtr hwnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsIconic(IntPtr hwnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hwnd, out RECT lpRect);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hwnd, StringBuilder lpClassName, int nMaxCount);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint lpdwProcessId);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+    private static extern bool EnumWindows(delegate* unmanaged<nint, nint, int> callback, nint parameter);
 }
