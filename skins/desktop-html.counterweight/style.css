@@ -1,0 +1,21 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #ddd6c8; user-select: none; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#room { pointer-events: auto; }
+#shade { mix-blend-mode: multiply; }
+
+/* the wall text at the entrance, in cut vinyl */
+#text { position: absolute; left: calc(64px * var(--k)); top: calc(70px * var(--k)); width: calc(300px * var(--k)); color: #191817; font-family: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; pointer-events: none; }
+#clock { display: block; margin-left: -.05em; font-size: calc(112px * var(--k)); line-height: .82; font-weight: 700; font-stretch: 75%; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+#text p { margin: 0; }
+#date { padding-top: calc(20px * var(--k)); font-size: calc(25px * var(--k)); line-height: 1.12; font-weight: 600; font-stretch: 87%; white-space: pre-line; }
+#plaque { margin-top: calc(22px * var(--k)) !important; padding-top: calc(12px * var(--k)); border-top: 2px solid; font-size: calc(13.5px * var(--k)); line-height: 1.45; white-space: pre-line; }
+.second #text { width: calc(560px * var(--k)); }
+.second #clock { font-size: calc(250px * var(--k)); }
+.second #date { font-size: calc(46px * var(--k)); }
+
+.spot { position: absolute; left: 0; top: 0; padding: 0; border: 0; border-radius: 45%; background: none; outline: none; cursor: pointer; }
+
+/* a museum label */
+.menu { position: absolute; z-index: 5; display: grid; min-width: 180px; padding: 12px 0; background: #fbf9f4; box-shadow: 0 1px 2px rgba(40, 30, 20, .3), 6px 12px 22px rgba(40, 30, 20, .22); }
+.menu button { padding: 7px 18px; border: 0; background: none; color: #191817; text-align: left; font: 600 14px/1.2 Bahnschrift, "Segoe UI", sans-serif; cursor: pointer; outline: none; }
+.menu button:hover, .menu button:focus { background: #d4291f; color: #fff; }

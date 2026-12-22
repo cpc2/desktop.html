@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "collage.cut-and-paste",
+  "name": "Cut & Paste",
+  "version": "0.4.0",
+  "author": "cpc2",
+  "description": "Your desktop as a magazine-cutout collage across two monitors: every Desktop item is a Wikimedia Commons photo cut out and printed by Collage Studio's paper engine (halftone print, torn edges, tape, crumples), and the second screen is a newsroom with a ransom-note clock, a paper wall calendar, Wikipedia's picture of the day, BBC World cuttings and a five-day S&P 500 chart. Right-click a clipping to give it your own picture, cut it out and choose how it's printed. New Desktop items are printed by kind: pictures as themselves, folders and documents from Commons stand-ins, programs from their own icon as die-cut stickers. Drop files onto the board to put them on the Desktop. Drag clippings anywhere; click to open.",
+  "entry": "index.html",
+  "entries": {
+    "main": "index.html"
+  },
+  "minimumDesktopHtmlVersion": "0.1.0",
+  "permissions": {
+    "fullTrust": true,
+    "network": true,
+    "rawExecution": true
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-html.sampler",
+  "name": "Sampler",
+  "version": "1.0.0",
+  "author": "desktop.html",
+  "description": "Your Desktop embroidered on linen. Every icon is worked in cross-stitch from a box of 80 threads, around a house whose windows light up at dusk. The clock is unpicked and sewn again every minute, and an embroidery hoop closes around whatever you point at.",
+  "entry": "index.html",
+  "entries": { "main": "index.html" },
+  "minimumDesktopHtmlVersion": "0.1.0",
+  "permissions": { "fullTrust": true, "network": false, "rawExecution": true }
+}
