@@ -9,7 +9,7 @@ desktop.html stores runtime config at:
 The CLI is the preferred way for agents to inspect and patch config.
 
 ```powershell
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe config get --json
+desktop-html config get --json
 ```
 
 ## Shape
@@ -37,17 +37,27 @@ The CLI is the preferred way for agents to inspect and patch config.
   },
   "skins": {
     "activeMode": "single-monitor",
-    "activeSkinId": "desktop-html.sample.launcher",
+    "activeSkinId": "desktop-html.sampler",
     "entry": "index.html",
     "perMonitor": {},
     "spanning": {
-      "skinId": "desktop-html.sample.launcher",
+      "skinId": "desktop-html.sampler",
       "entry": "index.html",
       "monitors": []
     }
   }
 }
 ```
+
+`performance` decides when skins draw:
+
+- `pauseWhenFullscreenAppActive`: stop drawing a skin while other windows hide it completely, whether by one fullscreen or maximized window or several. Scripts keep running and events keep arriving; only frames stop. The skin draws again as soon as part of it shows.
+- `pauseWhenOnBattery`: on battery power, hold CSS animations still and limit `requestAnimationFrame` to about one frame a second.
+- `targetFrameRate`: limit `requestAnimationFrame` to this many frames a second; `null` follows the display.
+
+`app.logLevel` is `debug`, `info`, `warn`, or `error`. `debug` also logs every successful bridge call.
+
+Set the environment variable `DESKTOP_HTML_HOME` to use another folder than `%AppData%\desktop-html`. That instance has its own config, skins, and browser profile and can run next to the normal one, which is handy for tests.
 
 ## Notes for Agents
 

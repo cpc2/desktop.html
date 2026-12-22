@@ -1,6 +1,7 @@
 namespace DesktopHtml.App;
 
-public static class DesktopBridgeBootstrap
+/// <summary>The script that runs before a page's own and gives it window.desktop.</summary>
+internal static class DesktopBridgeBootstrap
 {
     public const string Script = """
 (() => {
@@ -50,6 +51,133 @@ public static class DesktopBridgeBootstrap
   }, 100);
   chrome.webview.postMessage({ bridgeHello: true });
 
+  // Frame-rate cap (performance.targetFrameRate and pauseWhenOnBattery).
+  // Uncapped, requests go straight to the browser; capped, callbacks collect
+  // until the next frame that is due. Also counts the frames a skin asks for.
+  const nativeRequestFrame = window.requestAnimationFrame.bind(window);
+  const nativeCancelFrame = window.cancelAnimationFrame.bind(window);
+  const cappedFrames = new Map();
+  let frameInterval = 0;
+  let nextFrameHandle = 0x40000000; // far above any handle the browser gives out
+  let frameArmed = false;
+  let frameDue = 0;
+  let lastFrameTime = -1;
+  let frameCount = 0;
+
+  function armFrame() {
+    if (frameArmed || !cappedFrames.size) {
+      return;
+    }
+    frameArmed = true;
+    const wait = frameDue - performance.now();
+    if (wait > 20) {
+      // Sleep through the skipped frames instead of waking for each of them.
+      setTimeout(() => nativeRequestFrame(runCappedFrame), wait - 12);
+    } else {
+      nativeRequestFrame(runCappedFrame);
+    }
+  }
+
+  function runCappedFrame(time) {
+    frameArmed = false;
+    if (time < frameDue - 2) {
+      armFrame();
+      return;
+    }
+    frameDue = Math.max(frameDue + frameInterval, time + frameInterval / 2);
+    const callbacks = [...cappedFrames.values()];
+    cappedFrames.clear();
+    for (const callback of callbacks) {
+      try { callback(time); } catch (e) { reportError(e); }
+    }
+    armFrame();
+  }
+
+  function setFrameRate(fps) {
+    frameInterval = fps > 0 ? 1000 / fps : 0;
+    frameDue = 0;
+  }
+
+  window.requestAnimationFrame = callback => {
+    const time = document.timeline.currentTime;
+    if (time !== lastFrameTime) {
+      lastFrameTime = time;
+      frameCount++;
+    }
+    if (!frameInterval) {
+      return nativeRequestFrame(callback);
+    }
+    const handle = nextFrameHandle++;
+    cappedFrames.set(handle, callback);
+    armFrame();
+    return handle;
+  };
+
+  window.cancelAnimationFrame = handle => {
+    if (!cappedFrames.delete(handle)) {
+      nativeCancelFrame(handle);
+    }
+  };
+
+  // Console mirror for `desktop-html skin console`, so whoever writes a skin
+  // can see its output and errors without opening developer tools.
+  const consoleBurst = 50;
+  let consoleBudget = consoleBurst;
+  let consoleDropped = 0;
+  let consoleRefill = Date.now();
+
+  function describe(value) {
+    if (typeof value === "string") return value;
+    if (value instanceof Error) return value.stack || String(value);
+    if (typeof value === "object" && value !== null) {
+      try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+    }
+    return String(value);
+  }
+
+  function mirror(level, args, source) {
+    const now = Date.now();
+    if (now - consoleRefill >= 1000) {
+      consoleBudget = consoleBurst;
+      consoleRefill = now;
+      if (consoleDropped) {
+        const dropped = consoleDropped;
+        consoleDropped = 0;
+        mirror("warn", [`(${dropped} more console messages were skipped)`]);
+      }
+    }
+    if (consoleBudget <= 0) {
+      consoleDropped++;
+      return;
+    }
+    consoleBudget--;
+    try {
+      const text = args.map(describe).join(" ").slice(0, 4000);
+      send({ bridgeConsole: { level, text, source } });
+    } catch { }
+  }
+
+  for (const level of ["debug", "log", "info", "warn", "error"]) {
+    const original = console[level].bind(console);
+    console[level] = (...args) => {
+      original(...args);
+      mirror(level, args);
+    };
+  }
+
+  window.addEventListener("error", event => {
+    if (event instanceof ErrorEvent) {
+      const source = event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : undefined;
+      mirror("error", [event.error ?? event.message], source);
+    } else if (event.target && event.target !== window) {
+      mirror("error", [`Failed to load <${event.target.localName}>`], event.target.currentSrc || event.target.src || event.target.href || undefined);
+    }
+  }, true);
+
+  window.addEventListener("unhandledrejection", event => {
+    mirror("error", ["Unhandled rejection:", event.reason]);
+  });
+
   function rejectFromError(error) {
     const nativeError = new Error(error?.message || "Native bridge call failed.");
     nativeError.code = error?.code || "BRIDGE_ERROR";
@@ -61,6 +189,10 @@ public static class DesktopBridgeBootstrap
     const message = event.data;
     if (message && message.type === "bridgeReady") {
       markReady();
+      return;
+    }
+    if (message && message.type === "bridgeFrameRate") {
+      setFrameRate(message.fps);
       return;
     }
     if (message && message.type) {
@@ -192,6 +324,8 @@ public static class DesktopBridgeBootstrap
     registerHotkey: (key, modifiers = []) => call("registerHotkey", { key, modifiers }),
     unregisterHotkey: hotkeyId => call("unregisterHotkey", { hotkeyId })
   };
+
+  Object.defineProperty(window.desktop, "_frames", { get: () => frameCount });
 })();
 """;
 }

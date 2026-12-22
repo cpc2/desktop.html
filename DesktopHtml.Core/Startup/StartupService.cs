@@ -26,6 +26,18 @@ public sealed class StartupService
         return key?.GetValue(RunValueName) is string value && !string.IsNullOrWhiteSpace(value);
     }
 
+    /// <summary>True when the Run entry already starts this executable.</summary>
+    public bool IsRegisteredFor(string executablePath)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+        return string.Equals(key?.GetValue(RunValueName) as string, BuildRunValue(executablePath), StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>True when the user (or a tool) turned the entry off in Windows' startup apps list.</summary>
     public bool IsDisabledByWindows()
     {

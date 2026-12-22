@@ -1,10 +1,9 @@
+using System.Buffers;
 using System.Diagnostics;
-using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Windows;
-using System.Windows.Media.Imaging;
-using Microsoft.Win32;
+using DesktopHtml.App.Native;
 using DesktopHtml.Core;
 using DesktopHtml.Core.Backups;
 using DesktopHtml.Core.Bridge;
@@ -14,6 +13,7 @@ using DesktopHtml.Core.FileSystem;
 using DesktopHtml.Core.Logging;
 using DesktopHtml.Core.Monitors;
 using DesktopHtml.Core.Network;
+using DesktopHtml.Core.Serialization;
 using DesktopHtml.Core.Skins;
 using DesktopHtml.Core.Startup;
 using DesktopHtml.Core.Storage;
@@ -22,13 +22,16 @@ using DesktopHtml.Core.Terminal;
 
 namespace DesktopHtml.App;
 
-public sealed class DesktopBridgeDispatcher : IDisposable
+/// <summary>
+/// Executes the bridge calls of one page. Calls start on the UI thread in the
+/// order the page made them; anything that touches the shell, the disk, or a
+/// process moves off it, because that thread also keeps every window alive.
+/// </summary>
+internal sealed class DesktopBridgeDispatcher : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
+    private const int SlowCallMilliseconds = 100;
 
+    private readonly AppServices _services;
     private readonly AppPaths _paths;
     private readonly DesktopHtmlConfig _config;
     private readonly ResolvedSkin _activeSkin;
@@ -45,65 +48,51 @@ public sealed class DesktopBridgeDispatcher : IDisposable
     private readonly TerminalSessionService _terminalService;
     private readonly HttpFetchService _httpFetchService = new();
     private readonly FileSystemWatchService _watchService = new();
-    private readonly SystemStatsService _statsService = new();
+    private readonly SystemStatsService _statsService;
     private readonly MediaService _mediaService = new();
     private readonly List<int> _hotkeyIds = new();
-    private System.Threading.Timer? _statsTimer;
+    private Timer? _statsTimer;
     private bool? _lastDesktopVisible;
     private bool _disposed;
 
-    // High-frequency methods (every keystroke / every layout change) whose
-    // successes must not each write a log line to disk.
-    private static readonly HashSet<string> QuietMethods = new(StringComparer.Ordinal)
-    {
-        "terminal.write",
-        "terminal.resize",
-        "getIcon"
-    };
-
+    /// <summary>Raised on any thread with a message for the page.</summary>
     public event Action<string>? OnPostMessage;
 
+    /// <summary>Set while the page is not being drawn; periodic updates are not worth sending then.</summary>
+    public bool Paused { get; set; }
+
     public DesktopBridgeDispatcher(
-        AppPaths paths,
-        DesktopHtmlConfig config,
+        AppServices services,
         ResolvedSkin activeSkin,
-        IDesktopHostActions hostActions,
         Func<MonitorSnapshot?>? currentMonitorProvider = null)
     {
-        _paths = paths;
-        _config = config;
+        _services = services;
+        _paths = services.Paths;
+        _config = services.Config;
+        _logService = services.Log;
+        _statsService = services.Stats;
+        _hostActions = services.Actions;
         _activeSkin = activeSkin;
-        _hostActions = hostActions;
         _currentMonitorProvider = currentMonitorProvider;
-        _backupService = new BackupService(paths, AppVersion.Current);
-        _skinStorageService = new SkinStorageService(paths, _backupService);
-        _configService = new ConfigService(paths);
-        _logService = new LogService(paths);
+        _backupService = new BackupService(_paths, AppVersion.Current);
+        _skinStorageService = new SkinStorageService(_paths, _backupService);
+        _configService = new ConfigService(_paths);
         _terminalService = new TerminalSessionService(_logService);
-        SystemEvents.PowerModeChanged += OnPowerModeChanged;
-        if (DesktopVisibilityService.Instance is { } visibility && _currentMonitorProvider is not null)
-        {
-            visibility.Changed += OnDesktopVisibilityChanged;
-        }
+        services.Power.PowerStatusChanged += OnPowerStatusChanged;
     }
 
-    private void OnDesktopVisibilityChanged()
+    public void NotifyMonitorsChanged(IReadOnlyList<MonitorSnapshot> monitors) => EmitEvent(
+        "monitorsChanged",
+        ("currentMonitor", _currentMonitorProvider?.Invoke()),
+        ("monitors", monitors));
+
+    public void NotifyDesktopVisibility(bool visible)
     {
-        var monitor = _currentMonitorProvider?.Invoke();
-        var service = DesktopVisibilityService.Instance;
-        if (monitor is null || service is null)
+        if (_lastDesktopVisible != visible)
         {
-            return;
+            _lastDesktopVisible = visible;
+            EmitEvent("desktopVisibilityChanged", ("visible", visible));
         }
-
-        var visible = !service.IsMonitorOccluded(monitor.Bounds);
-        if (_lastDesktopVisible == visible)
-        {
-            return;
-        }
-
-        _lastDesktopVisible = visible;
-        EmitEvent(new { type = "desktopVisibilityChanged", visible });
     }
 
     /// <summary>
@@ -119,7 +108,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         _mediaService.Unsubscribe();
         foreach (var hotkeyId in _hotkeyIds.ToArray())
         {
-            HotkeyService.Instance?.Unregister(hotkeyId);
+            _services.Hotkeys.Unregister(hotkeyId);
         }
 
         _hotkeyIds.Clear();
@@ -133,36 +122,25 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         }
 
         _disposed = true;
-        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
-        if (DesktopVisibilityService.Instance is { } visibility)
-        {
-            visibility.Changed -= OnDesktopVisibilityChanged;
-        }
-
+        _services.Power.PowerStatusChanged -= OnPowerStatusChanged;
         ResetPageState();
         _terminalService.Dispose();
         _watchService.Dispose();
         _mediaService.Dispose();
     }
 
-    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    private void OnPowerStatusChanged()
     {
-        if (e.Mode != PowerModes.StatusChange)
-        {
-            return;
-        }
-
         var battery = _statsService.GetStats().Battery;
-        EmitEvent(new
-        {
-            type = "powerStatusChanged",
-            onBattery = !battery.OnAc,
-            batteryPercent = battery.Percent
-        });
+        EmitEvent("powerStatusChanged", ("onBattery", !battery.OnAc), ("batteryPercent", battery.Percent));
     }
 
-    private void EmitEvent(object payload) =>
-        OnPostMessage?.Invoke(JsonSerializer.Serialize(payload, JsonOptions));
+    private void EmitEvent(string type, params ReadOnlySpan<(string Name, object? Value)> properties)
+    {
+        var message = Json.Obj(properties);
+        message.Insert(0, "type", type);
+        OnPostMessage?.Invoke(message.ToJsonString(Json.Compact));
+    }
 
     private void StopStatsTimer()
     {
@@ -173,46 +151,82 @@ public sealed class DesktopBridgeDispatcher : IDisposable
     public async Task<string> DispatchAsync(string requestJson)
     {
         BridgeRequest? request = null;
-
         try
         {
-            request = JsonSerializer.Deserialize<BridgeRequest>(requestJson, JsonOptions);
+            request = Json.Deserialize<BridgeRequest>(requestJson);
             if (request is null || string.IsNullOrWhiteSpace(request.Id))
             {
-                return Serialize(new BridgeResponse("", false, Error: new BridgeError("INVALID_REQUEST", "Bridge request is missing an id.")));
+                return CreateResponse("", null, new BridgeError("INVALID_REQUEST", "Bridge request is missing an id."));
             }
 
-            var stopwatch = Stopwatch.StartNew();
+            var started = Stopwatch.GetTimestamp();
             var result = await ExecuteAsync(request).ConfigureAwait(false);
-            stopwatch.Stop();
-            if (!QuietMethods.Contains(request.Method))
-            {
-                await _logService.InfoAsync("bridge", "Bridge call succeeded.", new
-                {
-                    request.Method,
-                    elapsedMs = stopwatch.ElapsedMilliseconds
-                }).ConfigureAwait(false);
-            }
-
-            return Serialize(new BridgeResponse(request.Id, true, result));
+            LogSuccess(request.Method, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            return CreateResponse(request.Id, result, null);
         }
         catch (Exception ex)
         {
-            _lastError = new BridgeError("NATIVE_ERROR", ex.Message, new { type = ex.GetType().Name });
+            _lastError = new BridgeError("NATIVE_ERROR", ex.Message, Json.Obj(("type", ex.GetType().Name)));
             if (request is not null)
             {
-                await _logService.ErrorAsync("bridge", "Bridge call failed.", new
-                {
-                    request.Method,
-                    error = ex.Message,
-                    type = ex.GetType().Name
-                }).ConfigureAwait(false);
+                _ = _logService.ErrorAsync("bridge", "Bridge call failed.", Json.Obj(
+                    ("skinId", _activeSkin.Manifest.Id),
+                    ("method", request.Method),
+                    ("error", ex.Message),
+                    ("type", ex.GetType().Name)));
             }
 
-            return Serialize(new BridgeResponse(
-                request?.Id ?? "",
-                false,
-                Error: _lastError));
+            return CreateResponse(request?.Id ?? "", null, _lastError);
+        }
+    }
+
+    // Skins make thousands of calls an hour. Ordinary ones are only worth a
+    // line when debugging; slow ones always are.
+    private void LogSuccess(string method, long elapsedMs)
+    {
+        var level = elapsedMs > SlowCallMilliseconds ? "info" : "debug";
+        if (_logService.IsEnabled(level))
+        {
+            _ = _logService.WriteAsync(level, "bridge", level == "info" ? "Slow bridge call." : "Bridge call succeeded.", Json.Obj(
+                ("skinId", _activeSkin.Manifest.Id),
+                ("method", method),
+                ("elapsedMs", elapsedMs)));
+        }
+    }
+
+    private static string CreateResponse(string id, object? result, BridgeError? error)
+    {
+        var buffer = new ArrayBufferWriter<byte>(512);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id"u8, id);
+            writer.WriteBoolean("ok"u8, error is null);
+            WriteValue(writer, "result"u8, result);
+            WriteValue(writer, "error"u8, error);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void WriteValue(Utf8JsonWriter writer, ReadOnlySpan<byte> name, object? value)
+    {
+        writer.WritePropertyName(name);
+        switch (value)
+        {
+            case null:
+                writer.WriteNullValue();
+                break;
+            case RawJson raw:
+                writer.WriteRawValue(raw.Utf8.Span, skipInputValidation: true);
+                break;
+            case JsonNode node:
+                node.WriteTo(writer, Json.Compact);
+                break;
+            default:
+                JsonSerializer.Serialize(writer, value, Json.Compact.GetTypeInfo(value.GetType()));
+                break;
         }
     }
 
@@ -276,8 +290,8 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             "writeFileBase64" => WriteFileBase64Async(request.Params),
             "readJson" => ReadJsonAsync(request.Params),
             "writeJson" => WriteJsonAsync(request.Params),
-            "listDirectory" => Task.FromResult<object?>(_fileSystemService.ListDirectory(GetRequiredString(request.Params, "path"))),
-            "listDesktopItems" => Task.FromResult<object?>(ListDesktopItems()),
+            "listDirectory" => ListDirectoryAsync(request.Params),
+            "listDesktopItems" => ShellWorker.Reads.RunAsync<object?>(ListDesktopItems),
             "createDirectory" => CreateDirectoryAsync(request.Params),
             "deletePath" => DeletePathAsync(request.Params),
             "movePath" => MovePathAsync(request.Params),
@@ -287,7 +301,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             "storage.remove" => StorageRemoveAsync(request.Params),
             "storage.clear" => StorageClearAsync(),
             "storage.getAll" => StorageGetAllAsync(),
-            "clipboard.readText" => Task.FromResult<object?>(System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : ""),
+            "clipboard.readText" => Task.FromResult<object?>(Clipboard.GetText()),
             "clipboard.writeText" => ClipboardWriteTextAsync(request.Params),
             "clipboard.saveToDirectory" => ClipboardSaveToDirectoryAsync(request.Params),
             "getLogs" => Task.FromResult<object?>(_logService.ReadLines(GetOptionalInt32(request.Params, "maxLines") ?? 200)),
@@ -342,6 +356,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         "exit",
         "getMonitors",
         "getCurrentMonitor",
+        "monitorsChanged",
         "getVirtualDesktopBounds",
         "getWorkArea",
         "log",
@@ -404,12 +419,16 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var publicDesktopPath = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
         var items = _fileSystemService.ListDesktopItems(desktopPath, publicDesktopPath);
 
-        return new
-        {
-            desktopPath,
-            publicDesktopPath,
-            items
-        };
+        return Json.Obj(
+            ("desktopPath", desktopPath),
+            ("publicDesktopPath", publicDesktopPath),
+            ("items", items));
+    }
+
+    private Task<object?> ListDirectoryAsync(JsonElement parameters)
+    {
+        var path = GetRequiredString(parameters, "path");
+        return ShellWorker.Reads.RunAsync<object?>(() => _fileSystemService.ListDirectory(path));
     }
 
     private MonitorSnapshot? GetCurrentMonitor()
@@ -428,14 +447,17 @@ public sealed class DesktopBridgeDispatcher : IDisposable
     {
         var level = GetOptionalString(parameters, "level") ?? "info";
         var message = GetOptionalString(parameters, "message") ?? "";
-        await _logService.WriteAsync(level, "skin", message).ConfigureAwait(false);
+        object? data = parameters.TryGetProperty("data", out var element) && element.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+            ? JsonNode.Parse(element.GetRawText())
+            : null;
+        await _logService.WriteAsync(level, "skin", message, data).ConfigureAwait(false);
         return null;
     }
 
     private async Task<object?> SetConfigPatchAsync(JsonElement parameters)
     {
         var patch = parameters.TryGetProperty("patch", out var patchElement)
-            ? patchElement.Deserialize<JsonObject>(JsonOptions)
+            ? Json.Deserialize<JsonObject>(patchElement)
             : null;
 
         if (patch is null)
@@ -443,17 +465,10 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             throw new InvalidOperationException("setConfigPatch requires a patch object.");
         }
 
-        var shouldRefreshHosts = patch.ContainsKey("skins")
-            || (patch.TryGetPropertyValue("app", out var appPatch)
-                && appPatch is JsonObject appPatchObject
-                && appPatchObject.ContainsKey("safeMode"));
         var patched = ConfigPatchService.ApplyPatch(_config, patch);
         await SaveConfigWithBackupAsync(patched, "bridge-config-patch").ConfigureAwait(false);
-        CopyConfig(patched, _config);
-        if (shouldRefreshHosts)
-        {
-            await _hostActions.RefreshHostWindowsAsync().ConfigureAwait(false);
-        }
+        patched.CopyTo(_config);
+        await _hostActions.RefreshHostWindowsAsync().ConfigureAwait(false);
 
         return _config;
     }
@@ -480,7 +495,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         if (string.Equals(result.Restored.Kind, BackupKinds.Config, StringComparison.OrdinalIgnoreCase))
         {
             var restoredConfig = await _configService.LoadOrCreateAsync().ConfigureAwait(false);
-            CopyConfig(restoredConfig, _config);
+            restoredConfig.CopyTo(_config);
             await _hostActions.RefreshHostWindowsAsync().ConfigureAwait(false);
         }
         else if (string.Equals(result.Restored.Kind, BackupKinds.Skin, StringComparison.OrdinalIgnoreCase))
@@ -495,21 +510,13 @@ public sealed class DesktopBridgeDispatcher : IDisposable
     {
         var skinStore = new SkinStore(_paths);
         var skins = await skinStore.ListInstalledAsync().ConfigureAwait(false);
-        return skins.Select(skin => new
+        return new JsonArray(skins.Select(skin =>
         {
-            skin.SchemaVersion,
-            skin.Id,
-            skin.Name,
-            skin.Version,
-            skin.Author,
-            skin.Description,
-            skin.Entry,
-            skin.Entries,
-            skin.MinimumDesktopHtmlVersion,
-            skin.Permissions,
-            skinPath = skinStore.GetSkinDirectory(skin.Id),
-            storageBytes = GetSkinStorageBytes(skin.Id)
-        }).ToArray();
+            var details = Json.ToNode(skin)!.AsObject();
+            details["skinPath"] = skinStore.GetSkinDirectory(skin.Id);
+            details["storageBytes"] = GetSkinStorageBytes(skin.Id);
+            return (JsonNode?)details;
+        }).ToArray());
     }
 
     private long GetSkinStorageBytes(string skinId)
@@ -538,15 +545,13 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var skinStore = new SkinStore(_paths, backupService: _backupService);
         var manifest = await skinStore.InstallAsync(path, overwrite).ConfigureAwait(false);
 
-        return new
-        {
-            installed = true,
-            manifest.Id,
-            manifest.Name,
-            manifest.Version,
-            skinPath = skinStore.GetSkinDirectory(manifest.Id),
-            warning = "desktop.html skins are full-trust local programs. Only install skins from sources you trust."
-        };
+        return Json.Obj(
+            ("installed", true),
+            ("id", manifest.Id),
+            ("name", manifest.Name),
+            ("version", manifest.Version),
+            ("skinPath", skinStore.GetSkinDirectory(manifest.Id)),
+            ("warning", "desktop.html skins are full-trust local programs. Only install skins from sources you trust."));
     }
 
     private async Task<object?> ActivateSkinAsync(JsonElement parameters)
@@ -603,7 +608,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var startupService = new StartupService();
         var registered = startupService.IsRegistered();
         var disabledByWindows = registered && startupService.IsDisabledByWindows();
-        return new { enabled = registered && !disabledByWindows, disabledByWindows };
+        return Json.Obj(("enabled", registered && !disabledByWindows), ("disabledByWindows", disabledByWindows));
     }
 
     private async Task<object?> SetStartupEnabledAsync(JsonElement parameters)
@@ -614,7 +619,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var startupService = new StartupService();
         if (enabled)
         {
-            startupService.Enable(ResolveExecutablePath(), clearWindowsDisable: true);
+            startupService.Enable(Program.ExecutablePath, clearWindowsDisable: true);
         }
         else
         {
@@ -624,8 +629,8 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var config = await LoadConfigForMutationAsync().ConfigureAwait(false);
         config.App.StartWithWindows = enabled;
         await SaveConfigWithBackupAsync(config, "startup-toggle").ConfigureAwait(false);
-        CopyConfig(config, _config);
-        return new { enabled };
+        config.CopyTo(_config);
+        return Json.Obj(("enabled", enabled));
     }
 
     private Task<object?> OpenSkinFolderAsync(JsonElement parameters)
@@ -657,7 +662,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
     private async Task<DesktopHtmlConfig> SaveAndRefreshAsync(DesktopHtmlConfig config, string backupReason)
     {
         await SaveConfigWithBackupAsync(config, backupReason).ConfigureAwait(false);
-        CopyConfig(config, _config);
+        config.CopyTo(_config);
         await _hostActions.RefreshHostWindowsAsync().ConfigureAwait(false);
         return _config;
     }
@@ -687,13 +692,19 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             captureOutput: false);
     }
 
-    private static async Task<object?> ShellExecuteAsync(ShellExecutionOptions options)
+    private static Task<object?> ShellExecuteAsync(ShellExecutionOptions options)
     {
         if (string.IsNullOrWhiteSpace(options.File))
         {
             throw new InvalidOperationException("shellExecute requires a file value.");
         }
 
+        // Launching can wait on a security prompt, a sleeping disk, or a network share.
+        return Task.Run(() => ShellExecuteCoreAsync(options));
+    }
+
+    private static async Task<object?> ShellExecuteCoreAsync(ShellExecutionOptions options)
+    {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
         {
@@ -750,44 +761,48 @@ public sealed class DesktopBridgeDispatcher : IDisposable
     {
         await _fileSystemService.WriteJsonAsync(
                 GetRequiredString(parameters, "path"),
-                parameters.GetProperty("value").Deserialize<JsonNode>(JsonOptions))
+                Json.Deserialize<JsonNode>(parameters.GetProperty("value")))
             .ConfigureAwait(false);
         return null;
     }
 
     private Task<object?> CreateDirectoryAsync(JsonElement parameters)
     {
-        _fileSystemService.CreateDirectory(GetRequiredString(parameters, "path"));
-        return Task.FromResult<object?>(null);
+        var path = GetRequiredString(parameters, "path");
+        return ChangeFilesAsync(() => _fileSystemService.CreateDirectory(path));
     }
+
+    private static Task<object?> ChangeFilesAsync(Action change) => ShellWorker.Writes.RunAsync<object?>(() =>
+    {
+        change();
+        return null;
+    });
 
     private Task<object?> DeletePathAsync(JsonElement parameters)
     {
         var options = parameters.TryGetProperty("options", out var optionsElement)
-            ? optionsElement.Deserialize<DeletePathOptions>(JsonOptions)
+            ? Json.Deserialize<DeletePathOptions>(optionsElement)
             : null;
-        _fileSystemService.DeletePath(GetRequiredString(parameters, "path"), options);
-        return Task.FromResult<object?>(null);
+        var path = GetRequiredString(parameters, "path");
+        return ChangeFilesAsync(() => _fileSystemService.DeletePath(path, options));
     }
 
     private Task<object?> MovePathAsync(JsonElement parameters)
     {
-        _fileSystemService.MovePath(
-            GetRequiredString(parameters, "source"),
-            GetRequiredString(parameters, "destination"));
-        return Task.FromResult<object?>(null);
+        var source = GetRequiredString(parameters, "source");
+        var destination = GetRequiredString(parameters, "destination");
+        return ChangeFilesAsync(() => _fileSystemService.MovePath(source, destination));
     }
 
     private Task<object?> CopyPathAsync(JsonElement parameters)
     {
-        _fileSystemService.CopyPath(
-            GetRequiredString(parameters, "source"),
-            GetRequiredString(parameters, "destination"));
-        return Task.FromResult<object?>(null);
+        var source = GetRequiredString(parameters, "source");
+        var destination = GetRequiredString(parameters, "destination");
+        return ChangeFilesAsync(() => _fileSystemService.CopyPath(source, destination));
     }
 
     private async Task<object?> StorageGetAsync(JsonElement parameters) =>
-        await _skinStorageService.GetAsync(_activeSkin.Manifest.Id, GetRequiredString(parameters, "key"))
+        await _skinStorageService.GetRawAsync(_activeSkin.Manifest.Id, GetRequiredString(parameters, "key"))
             .ConfigureAwait(false);
 
     private async Task<object?> StorageSetAsync(JsonElement parameters)
@@ -795,7 +810,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         await _skinStorageService.SetAsync(
                 _activeSkin.Manifest.Id,
                 GetRequiredString(parameters, "key"),
-                parameters.GetProperty("value").Deserialize<JsonNode>(JsonOptions))
+                Json.Deserialize<JsonNode>(parameters.GetProperty("value")))
             .ConfigureAwait(false);
         return null;
     }
@@ -818,7 +833,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
 
     private static Task<object?> ClipboardWriteTextAsync(JsonElement parameters)
     {
-        System.Windows.Clipboard.SetText(GetOptionalString(parameters, "text") ?? "");
+        Clipboard.SetText(GetOptionalString(parameters, "text") ?? "");
         return Task.FromResult<object?>(null);
     }
 
@@ -829,49 +844,37 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var unique = GetOptionalBool(parameters, "unique") ?? false;
         var bytes = Convert.FromBase64String(dataBase64);
         var savedPath = await _fileSystemService.WriteBytesAsync(path, bytes, unique).ConfigureAwait(false);
-        return new { path = savedPath };
+        return Json.Obj(("path", savedPath));
     }
 
     private Task<object?> ClipboardSaveToDirectoryAsync(JsonElement parameters)
     {
-        // Clipboard access must happen on the calling (UI) thread, so this
-        // method stays fully synchronous — no awaits before the clipboard reads.
         var directory = GetRequiredString(parameters, "directory");
-        Directory.CreateDirectory(directory);
-        var savedPaths = new List<string>();
-
-        if (System.Windows.Clipboard.ContainsFileDropList())
+        // The clipboard belongs to the UI thread; only the copying moves off it.
+        var files = Clipboard.GetFiles();
+        var image = files.Count == 0 ? Clipboard.GetImage() : null;
+        return ShellWorker.Writes.RunAsync<object?>(() =>
         {
-            foreach (var source in System.Windows.Clipboard.GetFileDropList())
+            Directory.CreateDirectory(directory);
+            var savedPaths = new List<string>();
+            foreach (var source in files)
             {
-                if (string.IsNullOrWhiteSpace(source))
-                {
-                    continue;
-                }
-
-                var trimmed = source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                var destination = FileSystemService.GetUniquePath(
-                    Path.Combine(directory, Path.GetFileName(trimmed)));
+                var name = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                var destination = FileSystemService.GetUniquePath(Path.Combine(directory, name));
                 _fileSystemService.CopyPath(source, destination);
                 savedPaths.Add(destination);
             }
-        }
-        else if (System.Windows.Clipboard.ContainsImage())
-        {
-            var image = System.Windows.Clipboard.GetImage();
+
             if (image is not null)
             {
                 var destination = FileSystemService.GetUniquePath(
                     Path.Combine(directory, $"Pasted {DateTime.Now:yyyy-MM-dd HH.mm.ss}.png"));
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(image));
-                using var stream = File.Create(destination);
-                encoder.Save(stream);
+                File.WriteAllBytes(destination, image);
                 savedPaths.Add(destination);
             }
-        }
 
-        return Task.FromResult<object?>(new { savedPaths });
+            return Json.Obj(("savedPaths", savedPaths));
+        });
     }
 
     private static Task<object?> RunAsync(RunOptions options)
@@ -938,7 +941,15 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             options.CaptureOutput);
     }
 
-    private static async Task<object?> StartRawProcessAsync(
+    private static Task<object?> StartRawProcessAsync(
+        string fileName,
+        IReadOnlyList<string> args,
+        string? workingDirectory,
+        bool waitForExit,
+        bool captureOutput) =>
+        Task.Run(() => StartRawProcessCoreAsync(fileName, args, workingDirectory, waitForExit, captureOutput));
+
+    private static async Task<object?> StartRawProcessCoreAsync(
         string fileName,
         IReadOnlyList<string> args,
         string? workingDirectory,
@@ -999,7 +1010,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
 
     private static T Parse<T>(JsonElement element)
     {
-        return element.Deserialize<T>(JsonOptions)
+        return Json.Deserialize<T>(element)
             ?? throw new InvalidOperationException($"Could not parse bridge parameters as {typeof(T).Name}.");
     }
 
@@ -1052,24 +1063,6 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             .ToArray();
     }
 
-    private static string ResolveExecutablePath()
-    {
-        return Environment.ProcessPath
-            ?? System.Reflection.Assembly.GetEntryAssembly()?.Location
-            ?? throw new InvalidOperationException("Could not determine the desktop-html executable path.");
-    }
-
-    private static string Serialize(BridgeResponse response) => JsonSerializer.Serialize(response, JsonOptions);
-
-    private static void CopyConfig(DesktopHtmlConfig source, DesktopHtmlConfig target)
-    {
-        target.SchemaVersion = source.SchemaVersion;
-        target.App = source.App;
-        target.Desktop = source.Desktop;
-        target.Performance = source.Performance;
-        target.Skins = source.Skins;
-    }
-
     private async Task<object?> HttpFetchAsync(JsonElement parameters)
     {
         var options = new HttpFetchOptions
@@ -1082,7 +1075,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
 
         if (parameters.TryGetProperty("headers", out var headersProp) && headersProp.ValueKind == JsonValueKind.Object)
         {
-            options.Headers = JsonSerializer.Deserialize<Dictionary<string, string>>(headersProp, JsonOptions);
+            options.Headers = Json.Deserialize<Dictionary<string, string>>(headersProp);
         }
 
         if (GetOptionalInt32(parameters, "timeoutMs") is { } timeoutMs)
@@ -1113,10 +1106,10 @@ public sealed class DesktopBridgeDispatcher : IDisposable
 
         var sessionId = _terminalService.Start(
             options,
-            (id, text) => EmitEvent(new { type = "terminalOutput", sessionId = id, text }),
-            (id, exitCode) => EmitEvent(new { type = "terminalExit", sessionId = id, exitCode }));
+            (id, text) => EmitEvent("terminalOutput", ("sessionId", id), ("text", text)),
+            (id, exitCode) => EmitEvent("terminalExit", ("sessionId", id), ("exitCode", exitCode)));
 
-        return Task.FromResult<object?>(new { sessionId });
+        return Task.FromResult<object?>(Json.Obj(("sessionId", sessionId)));
     }
 
     private Task<object?> WriteTerminalAsync(JsonElement parameters)
@@ -1133,7 +1126,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             GetRequiredString(parameters, "sessionId"),
             GetOptionalInt32(parameters, "cols") ?? 80,
             GetOptionalInt32(parameters, "rows") ?? 24);
-        return Task.FromResult<object?>(new { resized });
+        return Task.FromResult<object?>(Json.Obj(("resized", resized)));
     }
 
     private static Task<object?> GetIconAsync(JsonElement parameters)
@@ -1142,15 +1135,15 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var size = GetOptionalString(parameters, "size")
             ?? ((GetOptionalBool(parameters, "small") ?? false) ? "small" : "large");
 
-        return System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        return ShellWorker.Reads.RunAsync<object?>(() =>
         {
             try
             {
-                return Task.FromResult<object?>(IconService.GetIconDataUrl(path, size));
+                return IconService.GetIconDataUrl(path, size);
             }
             catch (Exception)
             {
-                return Task.FromResult<object?>(null);
+                return null;
             }
         });
     }
@@ -1161,15 +1154,15 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             GetOptionalString(parameters, "watchId"),
             GetRequiredString(parameters, "path"),
             GetOptionalBool(parameters, "recursive") ?? false,
-            (id, changes) => EmitEvent(new { type = "fileSystemChanged", watchId = id, changes }));
+            (id, changes) => EmitEvent("fileSystemChanged", ("watchId", id), ("changes", changes)));
 
-        return Task.FromResult<object?>(new { watchId });
+        return Task.FromResult<object?>(Json.Obj(("watchId", watchId)));
     }
 
     private Task<object?> UnwatchAsync(JsonElement parameters)
     {
         var removed = _watchService.Unwatch(GetRequiredString(parameters, "watchId"));
-        return Task.FromResult<object?>(new { removed });
+        return Task.FromResult<object?>(Json.Obj(("removed", removed)));
     }
 
     private Task<object?> SubscribeSystemStatsAsync(JsonElement parameters)
@@ -1179,13 +1172,19 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var intervalMs = Math.Clamp(GetOptionalInt32(parameters, "intervalMs") ?? 2000, 1000, 3600_000);
 
         StopStatsTimer();
-        _statsTimer = new System.Threading.Timer(
-            _ => EmitEvent(new { type = "systemStats", stats = _statsService.GetStats() }),
+        _statsTimer = new Timer(
+            _ =>
+            {
+                if (!Paused)
+                {
+                    EmitEvent("systemStats", ("stats", _statsService.GetStats()));
+                }
+            },
             null,
             0,
             intervalMs);
 
-        return Task.FromResult<object?>(new { intervalMs });
+        return Task.FromResult<object?>(Json.Obj(("intervalMs", intervalMs)));
     }
 
     private Task<object?> UnsubscribeSystemStatsAsync()
@@ -1207,10 +1206,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
             .ConfigureAwait(false);
 
     private async Task<object?> MediaControlAsync(JsonElement parameters) =>
-        new
-        {
-            handled = await _mediaService.ControlAsync(GetRequiredString(parameters, "action")).ConfigureAwait(false)
-        };
+        Json.Obj(("handled", await _mediaService.ControlAsync(GetRequiredString(parameters, "action")).ConfigureAwait(false)));
 
     private async Task<object?> MediaSubscribeAsync()
     {
@@ -1229,7 +1225,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         try
         {
             var nowPlaying = await _mediaService.GetNowPlayingAsync(includeThumbnail: false).ConfigureAwait(false);
-            EmitEvent(new { type = "mediaChanged", nowPlaying });
+            EmitEvent("mediaChanged", ("nowPlaying", nowPlaying));
         }
         catch
         {
@@ -1238,20 +1234,17 @@ public sealed class DesktopBridgeDispatcher : IDisposable
 
     private Task<object?> RegisterHotkeyAsync(JsonElement parameters)
     {
-        var service = HotkeyService.Instance
-            ?? throw new InvalidOperationException("Global hotkeys are unavailable in this host.");
-
         var key = GetRequiredString(parameters, "key");
         var modifiers = GetStringArray(parameters, "modifiers");
 
         // The id is only known after registration; box it so the callback can
         // report the right id.
         var idBox = new int[1];
-        var hotkeyId = service.Register(modifiers, key,
-            () => EmitEvent(new { type = "hotkeyPressed", hotkeyId = idBox[0] }));
+        var hotkeyId = _services.Hotkeys.Register(modifiers, key,
+            () => EmitEvent("hotkeyPressed", ("hotkeyId", idBox[0])));
         idBox[0] = hotkeyId;
         _hotkeyIds.Add(hotkeyId);
-        return Task.FromResult<object?>(new { hotkeyId });
+        return Task.FromResult<object?>(Json.Obj(("hotkeyId", hotkeyId)));
     }
 
     private Task<object?> UnregisterHotkeyAsync(JsonElement parameters)
@@ -1259,7 +1252,7 @@ public sealed class DesktopBridgeDispatcher : IDisposable
         var hotkeyId = GetOptionalInt32(parameters, "hotkeyId")
             ?? throw new InvalidOperationException("unregisterHotkey requires a hotkeyId value.");
         _hotkeyIds.Remove(hotkeyId);
-        var removed = HotkeyService.Instance?.Unregister(hotkeyId) ?? false;
-        return Task.FromResult<object?>(new { removed });
+        var removed = _services.Hotkeys.Unregister(hotkeyId);
+        return Task.FromResult<object?>(Json.Obj(("removed", removed)));
     }
 }

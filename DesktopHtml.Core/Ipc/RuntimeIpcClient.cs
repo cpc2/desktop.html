@@ -1,21 +1,17 @@
 using System.IO.Pipes;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.Core.Ipc;
 
 public sealed class RuntimeIpcClient
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
     private readonly string _pipeName;
 
-    public RuntimeIpcClient(string pipeName = RuntimeIpcDefaults.PipeName)
+    public RuntimeIpcClient(string? pipeName = null)
     {
-        _pipeName = pipeName;
+        _pipeName = pipeName ?? RuntimeIpcDefaults.PipeName;
     }
 
     public async Task<RuntimeCommandResponse> SendAsync(
@@ -46,7 +42,7 @@ public sealed class RuntimeIpcClient
             await using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(pipe, leaveOpen: true);
 
-            await writer.WriteLineAsync(JsonSerializer.Serialize(request, JsonOptions)).ConfigureAwait(false);
+            await writer.WriteLineAsync(Json.Serialize(request, indented: false)).ConfigureAwait(false);
             var responseLine = await reader.ReadLineAsync(timeoutCts.Token).ConfigureAwait(false);
 
             if (string.IsNullOrWhiteSpace(responseLine))
@@ -54,7 +50,7 @@ public sealed class RuntimeIpcClient
                 throw new InvalidOperationException("The running desktop.html process closed the IPC connection without responding.");
             }
 
-            var response = JsonSerializer.Deserialize<RuntimeCommandResponse>(responseLine, JsonOptions)
+            var response = Json.Deserialize<RuntimeCommandResponse>(responseLine)
                 ?? throw new InvalidOperationException("The running desktop.html process returned an invalid IPC response.");
 
             return response;

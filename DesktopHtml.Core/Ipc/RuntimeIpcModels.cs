@@ -1,10 +1,29 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace DesktopHtml.Core.Ipc;
 
 public static class RuntimeIpcDefaults
 {
-    public const string PipeName = "desktop-html-runtime-command";
+    /// <summary>
+    /// Distinguishes instances: empty for the normal one, a tag for one running
+    /// from its own <see cref="AppPaths.HomeVariable"/>, so the two can coexist.
+    /// </summary>
+    public static string InstanceSuffix { get; } = CreateInstanceSuffix();
+
+    public static string PipeName { get; } = "desktop-html-runtime-command" + InstanceSuffix;
+
+    private static string CreateInstanceSuffix()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(AppPaths.HomeVariable)))
+        {
+            return "";
+        }
+
+        var root = AppPaths.CreateDefault().Root.TrimEnd('\\', '/').ToUpperInvariant();
+        return "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root)), 0, 6);
+    }
 }
 
 public sealed class RuntimeCommandRequest

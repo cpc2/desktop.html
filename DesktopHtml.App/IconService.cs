@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media.Imaging;
+using DesktopHtml.App.Native;
+using DesktopHtml.App.WebView;
 using DesktopHtml.Core.FileSystem;
 
 namespace DesktopHtml.App;
@@ -14,7 +12,7 @@ namespace DesktopHtml.App;
 /// jumbo (256). Cached by path + size + file mtime so launcher skins can
 /// request the same icons every reload for free.
 /// </summary>
-public static class IconService
+internal static unsafe class IconService
 {
     private const int MaxCacheEntries = 1024;
 
@@ -94,18 +92,8 @@ public static class IconService
 
         try
         {
-            var bitmapSource = Imaging.CreateBitmapSourceFromHIcon(
-                hIcon,
-                Int32Rect.Empty,
-                BitmapSizeOptions.FromEmptyOptions());
-            bitmapSource.Freeze();
-
-            using var ms = new MemoryStream();
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
-            encoder.Save(ms);
-
-            return "data:image/png;base64," + Convert.ToBase64String(ms.ToArray());
+            var png = PngImage.FromIcon(hIcon);
+            return png is null ? null : "data:image/png;base64," + Convert.ToBase64String(png);
         }
         finally
         {
@@ -132,14 +120,18 @@ public static class IconService
             return IntPtr.Zero;
         }
 
-        var listId = size == "jumbo" ? SHIL_JUMBO : SHIL_EXTRALARGE;
-        var iidImageList = typeof(IImageList).GUID;
-        if (SHGetImageList(listId, ref iidImageList, out var imageList) != 0 || imageList is null)
+        void* pointer;
+        var imageListId = ImageListId;
+        if (SHGetImageList(size == "jumbo" ? SHIL_JUMBO : SHIL_EXTRALARGE, &imageListId, &pointer) != 0)
         {
             return IntPtr.Zero;
         }
 
-        return imageList.GetIcon(info.iIcon, ILD_TRANSPARENT, out var hIcon) == 0 ? hIcon : IntPtr.Zero;
+        using var imageList = new ComPtr(pointer);
+        nint hIcon;
+        var status = ((delegate* unmanaged<void*, int, int, nint*, int>)imageList.Slot(GetIconSlot))(
+            imageList.Pointer, info.iIcon, ILD_TRANSPARENT, &hIcon);
+        return status == 0 ? hIcon : IntPtr.Zero;
     }
 
     private const uint SHGFI_ICON = 0x000000100;
@@ -149,6 +141,8 @@ public static class IconService
     private const int SHIL_EXTRALARGE = 0x2;
     private const int SHIL_JUMBO = 0x4;
     private const int ILD_TRANSPARENT = 0x1;
+    private const int GetIconSlot = 10; // IImageList::GetIcon
+    private static readonly Guid ImageListId = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEINFO
@@ -171,23 +165,8 @@ public static class IconService
         uint uFlags);
 
     [DllImport("shell32.dll")]
-    private static extern int SHGetImageList(int iImageList, ref Guid riid, out IImageList? ppv);
+    private static extern int SHGetImageList(int iImageList, Guid* riid, void** ppv);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
-
-    [ComImport]
-    [Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IImageList
-    {
-        [PreserveSig] int Add(IntPtr hbmImage, IntPtr hbmMask, ref int pi);
-        [PreserveSig] int ReplaceIcon(int i, IntPtr hicon, ref int pi);
-        [PreserveSig] int SetOverlayImage(int iImage, int iOverlay);
-        [PreserveSig] int Replace(int i, IntPtr hbmImage, IntPtr hbmMask);
-        [PreserveSig] int AddMasked(IntPtr hbmImage, uint crMask, ref int pi);
-        [PreserveSig] int Draw(IntPtr pimldp);
-        [PreserveSig] int Remove(int i);
-        [PreserveSig] int GetIcon(int i, int flags, out IntPtr picon);
-    }
 }

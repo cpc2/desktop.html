@@ -19,11 +19,19 @@ public sealed record SystemStats(
 /// <summary>
 /// Cheap system statistics via Win32 counters — no PowerShell child processes,
 /// no WMI. CPU and network are computed as deltas between calls, so the first
-/// reading reports zero for those.
+/// reading reports zero for those. Meant to be shared: skins on several
+/// monitors that poll at the same time get the same sample.
 /// </summary>
 public sealed class SystemStatsService
 {
+    private static readonly TimeSpan SampleLifetime = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan HardwareListLifetime = TimeSpan.FromSeconds(30);
+
     private readonly object _gate = new();
+    private readonly Stopwatch _sinceHardwareList = new();
+    private NetworkInterface[] _networkInterfaces = [];
+    private DriveInfo[] _fixedDrives = [];
+    private SystemStats? _lastStats;
     private readonly Stopwatch _sinceLastSample = Stopwatch.StartNew();
     private (long Idle, long Kernel, long User)? _lastCpuTimes;
     private (long Received, long Sent)? _lastNetworkTotals;
@@ -34,16 +42,40 @@ public sealed class SystemStatsService
     {
         lock (_gate)
         {
-            var elapsedSeconds = _sinceLastSample.Elapsed.TotalSeconds;
-
-            var cpu = SampleCpu(elapsedSeconds);
-            var network = SampleNetwork(elapsedSeconds);
-            if (elapsedSeconds >= 0.25)
+            if (_lastStats is not null && _sinceLastSample.Elapsed < SampleLifetime)
             {
-                _sinceLastSample.Restart();
+                return _lastStats;
             }
 
-            return new SystemStats(cpu, SampleMemory(), SampleDisks(), SampleBattery(), network);
+            RefreshHardwareList();
+            var elapsedSeconds = _sinceLastSample.Elapsed.TotalSeconds;
+            var cpu = SampleCpu(elapsedSeconds);
+            var network = SampleNetwork(elapsedSeconds);
+            _sinceLastSample.Restart();
+            return _lastStats = new SystemStats(cpu, SampleMemory(), SampleDisks(), SampleBattery(), network);
+        }
+    }
+
+    // Listing adapters and drives takes ~20 ms, reading their counters almost nothing.
+    private void RefreshHardwareList()
+    {
+        if (_sinceHardwareList.IsRunning && _sinceHardwareList.Elapsed < HardwareListLifetime)
+        {
+            return;
+        }
+
+        _sinceHardwareList.Restart();
+        try
+        {
+            _networkInterfaces = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(nic => nic.OperationalStatus == OperationalStatus.Up
+                    && nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                .ToArray();
+            _fixedDrives = DriveInfo.GetDrives().Where(drive => drive.DriveType == DriveType.Fixed).ToArray();
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or IOException or UnauthorizedAccessException)
+        {
+            // Keep the previous list.
         }
     }
 
@@ -91,14 +123,14 @@ public sealed class SystemStatsService
         return new MemoryStats(usedMb, totalMb, percent);
     }
 
-    private static IReadOnlyList<DiskStats> SampleDisks()
+    private IReadOnlyList<DiskStats> SampleDisks()
     {
         var disks = new List<DiskStats>();
-        foreach (var drive in DriveInfo.GetDrives())
+        foreach (var drive in _fixedDrives)
         {
             try
             {
-                if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
+                if (!drive.IsReady)
                 {
                     continue;
                 }
@@ -135,14 +167,8 @@ public sealed class SystemStatsService
         long sent = 0;
         try
         {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (var nic in _networkInterfaces)
             {
-                if (nic.OperationalStatus != OperationalStatus.Up ||
-                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
-                {
-                    continue;
-                }
-
                 var stats = nic.GetIPStatistics();
                 received += stats.BytesReceived;
                 sent += stats.BytesSent;

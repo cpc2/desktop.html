@@ -20,8 +20,12 @@ Requirements:
 - Use window.desktop only after clear user actions for launching or raw execution.
 - Make the UI visually polished, responsive, and usable as a desktop surface.
 - Validate with:
-  .\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe skin validate .\samples\<skin-name> --json
+  desktop-html skin validate .\samples\<skin-name> --json
 - Install with:
-  .\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe skin install .\samples\<skin-name> --force --json
-- Do not claim manual visual acceptance unless it was actually checked.
+  desktop-html skin install .\samples\<skin-name> --force --json
+- With desktop.html running, check your work with:
+  desktop-html skin screenshot --out shot.png
+  desktop-html skin console
+  desktop-html perf
+- Do not claim it looks right unless you looked at a screenshot.
 ```

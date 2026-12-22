@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace DesktopHtml.Core.FileSystem;
 
@@ -17,33 +16,31 @@ public static class ShortcutResolver
     {
         string? target = null;
         string? arguments = null;
-        var thread = new Thread(() =>
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+        {
+            Read();
+        }
+        else
+        {
+            // ShellLink is an apartment-threaded COM object.
+            var thread = new Thread(Read);
+#pragma warning disable CA1416
+            thread.SetApartmentState(ApartmentState.STA);
+#pragma warning restore CA1416
+            thread.Start();
+            thread.Join();
+        }
+
+        void Read()
         {
             try
             {
-                var link = (IShellLinkW)new ShellLink();
-                var file = (IPersistFile)link;
-                file.Load(shortcutPath, 0);
-
-                link.Resolve(IntPtr.Zero, 1); // SLR_NO_UI
-
-                var sb = new StringBuilder(260);
-                link.GetPath(sb, sb.Capacity, out _, 0);
-                target = sb.ToString();
-
-                var args = new StringBuilder(260);
-                link.GetArguments(args, args.Capacity);
-                arguments = args.ToString();
+                (target, arguments) = ReadShellLink(shortcutPath);
             }
             catch (Exception)
             {
             }
-        });
-#pragma warning disable CA1416
-        thread.SetApartmentState(ApartmentState.STA);
-#pragma warning restore CA1416
-        thread.Start();
-        thread.Join();
+        }
 
         return string.IsNullOrWhiteSpace(target) && string.IsNullOrWhiteSpace(arguments)
             ? null
@@ -165,65 +162,61 @@ public static class ShortcutResolver
         return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
     }
 
-    [ComImport]
-    [Guid("00021401-0000-0000-C000-000000000046")]
-    private class ShellLink
+    // Called through the vtable: built-in COM interop is unavailable in native-compiled code.
+    private static unsafe (string? Target, string? Arguments) ReadShellLink(string shortcutPath)
     {
+        const uint slrNoUi = 1;
+        var clsid = new Guid("00021401-0000-0000-C000-000000000046");
+        var iidShellLink = new Guid("000214F9-0000-0000-C000-000000000046");
+        var iidPersistFile = new Guid("0000010b-0000-0000-C000-000000000046");
+
+        void* link = null;
+        void* file = null;
+        Marshal.ThrowExceptionForHR(CoInitializeEx(null, 2) is var init && init < 0 ? init : 0);
+        try
+        {
+            Marshal.ThrowExceptionForHR(CoCreateInstance(&clsid, null, 1, &iidShellLink, &link));
+            Marshal.ThrowExceptionForHR(((delegate* unmanaged<void*, Guid*, void**, int>)(*(void***)link)[0])(link, &iidPersistFile, &file));
+            fixed (char* path = shortcutPath)
+            {
+                Marshal.ThrowExceptionForHR(((delegate* unmanaged<void*, char*, uint, int>)(*(void***)file)[5])(file, path, 0));
+            }
+
+            ((delegate* unmanaged<void*, void*, uint, int>)(*(void***)link)[19])(link, null, slrNoUi);
+
+            const int capacity = 32768;
+            var buffer = new char[capacity];
+            fixed (char* text = buffer)
+            {
+                ((delegate* unmanaged<void*, char*, int, void*, uint, int>)(*(void***)link)[3])(link, text, capacity, null, 0);
+                var target = new string(text);
+                text[0] = '\0';
+                ((delegate* unmanaged<void*, char*, int, int>)(*(void***)link)[10])(link, text, capacity);
+                return (target, new string(text));
+            }
+        }
+        finally
+        {
+            if (file is not null)
+            {
+                ((delegate* unmanaged<void*, uint>)(*(void***)file)[2])(file);
+            }
+
+            if (link is not null)
+            {
+                ((delegate* unmanaged<void*, uint>)(*(void***)link)[2])(link);
+            }
+
+            CoUninitialize();
+        }
     }
 
-    [ComImport]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    [Guid("000214F9-0000-0000-C000-000000000046")]
-    private interface IShellLinkW
-    {
-        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, out WIN32_FIND_DATAW pfd, uint fFlags);
-        void GetIDList(out IntPtr ppidl);
-        void SetIDList(IntPtr pidl);
-        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
-        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
-        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
-        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
-        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
-        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
-        void GetHotkey(out ushort pwHotkey);
-        void SetHotkey(ushort wHotkey);
-        void GetShowCmd(out int piShowCmd);
-        void SetShowCmd(int iShowCmd);
-        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
-        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
-        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
-        void Resolve(IntPtr hwnd, uint fFlags);
-        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
-    }
+    [DllImport("ole32.dll")]
+    private static extern unsafe int CoInitializeEx(void* reserved, uint coInit);
 
-    [ComImport]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    [Guid("0000010b-0000-0000-C000-000000000046")]
-    private interface IPersistFile
-    {
-        void GetClassID(out Guid pClassID);
-        [PreserveSig]
-        int IsDirty();
-        void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
-        void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
-        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
-        void GetCurFile([Out, MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
-    }
+    [DllImport("ole32.dll")]
+    private static extern void CoUninitialize();
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WIN32_FIND_DATAW
-    {
-        public uint dwFileAttributes;
-        public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
-        public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
-        public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
-        public uint nFileSizeHigh;
-        public uint nFileSizeLow;
-        public uint dwReserved0;
-        public uint dwReserved1;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string cFileName;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
-        public string cAlternateFileName;
-    }
+    [DllImport("ole32.dll")]
+    private static extern unsafe int CoCreateInstance(Guid* clsid, void* outer, uint context, Guid* iid, void** instance);
 }

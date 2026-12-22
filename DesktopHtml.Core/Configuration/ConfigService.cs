@@ -1,15 +1,10 @@
 using System.Text.Json;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.Core.Configuration;
 
 public sealed class ConfigService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
-    };
-
     private readonly AppPaths _paths;
 
     public ConfigService(AppPaths paths)
@@ -29,7 +24,7 @@ public sealed class ConfigService
         }
 
         await using var stream = File.OpenRead(_paths.ConfigFile);
-        var config = await JsonSerializer.DeserializeAsync<DesktopHtmlConfig>(stream, JsonOptions, cancellationToken)
+        var config = await Json.DeserializeAsync<DesktopHtmlConfig>(stream, cancellationToken)
             .ConfigureAwait(false);
 
         return config ?? CreateDefault();
@@ -42,7 +37,7 @@ public sealed class ConfigService
 
         await using (var stream = File.Create(tempFile))
         {
-            await JsonSerializer.SerializeAsync(stream, config, JsonOptions, cancellationToken)
+            await JsonSerializer.SerializeAsync(stream, config, Json.Info<DesktopHtmlConfig>(Json.Indented), cancellationToken)
                 .ConfigureAwait(false);
         }
 

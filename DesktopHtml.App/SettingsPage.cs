@@ -1,18 +1,18 @@
-using System.IO;
-
 namespace DesktopHtml.App;
 
 /// <summary>Serves the settings UI from SettingsPage.html, which is embedded
-/// into the assembly so the published app stays a single self-contained exe.</summary>
+/// into the executable.</summary>
 public static class SettingsPage
 {
-    public static string Html { get; } = LoadHtml();
-
-    private static string LoadHtml()
+    // Read on demand: the settings window is rarely opened, so its page should not stay in memory.
+    public static string Html
     {
-        using var stream = typeof(SettingsPage).Assembly.GetManifestResourceStream("DesktopHtml.App.SettingsPage.html")
-            ?? throw new InvalidOperationException("Embedded resource 'DesktopHtml.App.SettingsPage.html' is missing.");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        get
+        {
+            using var stream = typeof(SettingsPage).Assembly.GetManifestResourceStream("DesktopHtml.App.SettingsPage.html")
+                ?? throw new InvalidOperationException("Embedded resource 'DesktopHtml.App.SettingsPage.html' is missing.");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
     }
 }

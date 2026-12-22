@@ -1,67 +1,80 @@
-using System.IO;
 using System.IO.Pipes;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using DesktopHtml.Core.Ipc;
 using DesktopHtml.Core.Logging;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.App;
 
-public sealed class RuntimeCommandServer : IAsyncDisposable
+/// <summary>
+/// Answers the CLI over a named pipe that only the current user can open.
+/// Connections are served side by side, so a slow command (a measurement, a
+/// screenshot) does not make the next one fail.
+/// </summary>
+internal sealed class RuntimeCommandServer(IDesktopHostActions hostActions, LogService logService)
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
-    private readonly IDesktopHostActions _hostActions;
-    private readonly LogService _logService;
+    private readonly IDesktopHostActions _hostActions = hostActions;
+    private readonly LogService _logService = logService;
     private readonly CancellationTokenSource _stop = new();
-    private Task? _serverTask;
 
-    public RuntimeCommandServer(IDesktopHostActions hostActions, LogService logService)
-    {
-        _hostActions = hostActions;
-        _logService = logService;
-    }
+    public void Start() => _ = Task.Run(() => RunAsync(_stop.Token));
 
-    public void Start()
-    {
-        _serverTask ??= Task.Run(() => RunAsync(_stop.Token));
-    }
+    public void Stop() => _stop.Cancel();
 
     private async Task RunAsync(CancellationToken cancellationToken)
     {
-        _ = _logService.InfoAsync("ipc", "Runtime command server started.");
-
         while (!cancellationToken.IsCancellationRequested)
         {
-            await using var pipe = new NamedPipeServerStream(
-                RuntimeIpcDefaults.PipeName,
-                PipeDirection.InOut,
-                maxNumberOfServerInstances: 1,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous);
-
+            NamedPipeServerStream? pipe = null;
             try
             {
+                pipe = new NamedPipeServerStream(
+                    RuntimeIpcDefaults.PipeName,
+                    PipeDirection.InOut,
+                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
-                await HandleConnectionAsync(pipe, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                break;
+                _ = ServeAsync(pipe, cancellationToken);
             }
             catch (Exception ex)
             {
-                await _logService.ErrorAsync("ipc", "Runtime command server error.", new
+                if (pipe is not null)
                 {
-                    error = ex.Message,
-                    type = ex.GetType().Name
-                }).ConfigureAwait(false);
+                    await pipe.DisposeAsync().ConfigureAwait(false);
+                }
+
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                LogFailure(ex);
+                await Task.Delay(1000, CancellationToken.None).ConfigureAwait(false);
             }
         }
     }
+
+    private async Task ServeAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
+    {
+        await using (pipe.ConfigureAwait(false))
+        {
+            try
+            {
+                await HandleConnectionAsync(pipe, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                LogFailure(ex);
+            }
+        }
+    }
+
+    private void LogFailure(Exception ex) => _ = _logService.ErrorAsync("ipc", "Runtime command server error.", Json.Obj(
+        ("error", ex.Message), ("type", ex.GetType().Name)));
 
     private async Task HandleConnectionAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
     {
@@ -71,7 +84,7 @@ public sealed class RuntimeCommandServer : IAsyncDisposable
         var requestLine = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
         var request = string.IsNullOrWhiteSpace(requestLine)
             ? null
-            : JsonSerializer.Deserialize<RuntimeCommandRequest>(requestLine, JsonOptions);
+            : Json.Deserialize<RuntimeCommandRequest>(requestLine);
 
         if (request is null || string.IsNullOrWhiteSpace(request.Id))
         {
@@ -83,8 +96,7 @@ public sealed class RuntimeCommandServer : IAsyncDisposable
             return;
         }
 
-        await _logService.InfoAsync("ipc", "Runtime command received.", new { request.Command })
-            .ConfigureAwait(false);
+        _ = _logService.InfoAsync("ipc", "Runtime command received.", Json.Obj(("command", request.Command)));
 
         RuntimeCommandResponse response;
         try
@@ -115,26 +127,45 @@ public sealed class RuntimeCommandServer : IAsyncDisposable
         switch (request.Command)
         {
             case "ping":
-                return JsonSerializer.SerializeToNode(new { running = true }, JsonOptions);
+                return Json.Obj(("running", true));
             case "reloadSkin":
                 await _hostActions.ReloadSkinAsync().ConfigureAwait(false);
-                return JsonSerializer.SerializeToNode(new { reloaded = true }, JsonOptions);
+                return Json.Obj(("reloaded", true));
             case "reloadMonitorSkin":
                 var monitorId = GetRequiredString(request.Params, "monitorId");
                 await _hostActions.ReloadMonitorSkinAsync(monitorId).ConfigureAwait(false);
-                return JsonSerializer.SerializeToNode(new { reloaded = true, monitorId }, JsonOptions);
+                return Json.Obj(("reloaded", true), ("monitorId", monitorId));
             case "openSettings":
                 await _hostActions.OpenSettingsAsync().ConfigureAwait(false);
-                return JsonSerializer.SerializeToNode(new { opened = true }, JsonOptions);
+                return Json.Obj(("opened", true));
             case "placementDiagnostics":
                 var diagnostics = await _hostActions.GetPlacementDiagnosticsAsync().ConfigureAwait(false);
-                return JsonSerializer.SerializeToNode(diagnostics, JsonOptions);
+                return Json.ToNode(diagnostics);
             case "placementReapply":
                 var reapplyResult = await _hostActions.ReapplyPlacementAsync("cli").ConfigureAwait(false);
-                return JsonSerializer.SerializeToNode(reapplyResult, JsonOptions);
+                return Json.ToNode(reapplyResult);
+            case "configChanged":
+                await _hostActions.ReloadConfigAsync(GetOptionalString(request.Params, "skinId")).ConfigureAwait(false);
+                return Json.Obj(("applied", true));
+            case "eval":
+                return Json.Obj(("value", await _hostActions.EvaluateAsync(
+                    GetOptionalString(request.Params, "monitorId"),
+                    GetRequiredString(request.Params, "script")).ConfigureAwait(false)));
+            case "screenshot":
+                var path = GetRequiredString(request.Params, "path");
+                var image = await _hostActions.CaptureScreenshotAsync(GetOptionalString(request.Params, "monitorId")).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(path, image).ConfigureAwait(false);
+                return Json.Obj(("path", path), ("bytes", image.Length));
+            case "console":
+                return Json.ToNode(await _hostActions.ReadConsoleAsync(
+                    GetOptionalString(request.Params, "monitorId"),
+                    GetOptionalInt32(request.Params, "maxEntries") ?? 100).ConfigureAwait(false));
+            case "perf":
+                var seconds = Math.Clamp(GetOptionalInt32(request.Params, "seconds") ?? 3, 1, 60);
+                return Json.ToNode(await _hostActions.MeasureAsync(TimeSpan.FromSeconds(seconds)).ConfigureAwait(false));
             case "exit":
                 _ = _hostActions.ExitAsync();
-                return JsonSerializer.SerializeToNode(new { exiting = true }, JsonOptions);
+                return Json.Obj(("exiting", true));
             default:
                 throw new InvalidOperationException($"Unknown runtime command '{request.Command}'.");
         }
@@ -152,23 +183,12 @@ public sealed class RuntimeCommandServer : IAsyncDisposable
         return value.GetValue<string>();
     }
 
+    private static string? GetOptionalString(JsonObject? parameters, string propertyName) =>
+        parameters?[propertyName]?.GetValue<string>();
+
+    private static int? GetOptionalInt32(JsonObject? parameters, string propertyName) =>
+        parameters?[propertyName]?.GetValue<int>();
+
     private static Task WriteResponseAsync(StreamWriter writer, RuntimeCommandResponse response) =>
-        writer.WriteLineAsync(JsonSerializer.Serialize(response, JsonOptions));
-
-    public async ValueTask DisposeAsync()
-    {
-        _stop.Cancel();
-        if (_serverTask is not null)
-        {
-            try
-            {
-                await _serverTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        }
-
-        _stop.Dispose();
-    }
+        writer.WriteLineAsync(Json.Serialize(response));
 }

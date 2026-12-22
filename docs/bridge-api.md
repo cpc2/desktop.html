@@ -1,6 +1,6 @@
 # desktop.html Bridge API Reference
 
-`window.desktop` is injected into every desktop.html skin. All methods return Promises. Failures reject with an `Error` that may include `code` and `details`.
+`window.desktop` is injected into every desktop.html skin. All methods return Promises. [`desktop.d.ts`](../DesktopHtml.Core/Skins/Templates/desktop.d.ts) has types for all of them and comes with every scaffolded skin. Failures reject with an `Error` that may include `code` and `details`.
 
 desktop.html is full-trust. These APIs can open files, run programs, write files, and change local runtime config.
 
@@ -69,6 +69,11 @@ await window.desktop.restoreBackup(backup.id);
 - `desktop.getWorkArea()`
 
 Monitor objects include `id`, `deviceName`, `bounds`, `workArea`, `isPrimary`, and `dpiScale`.
+
+Coordinates and sizes are in physical desktop pixels. In per-monitor mode,
+use `(await desktop.getCurrentMonitor()).isPrimary` to choose
+the window's role and `window.innerWidth` and `window.innerHeight` to lay out
+its content in CSS pixels. A spanning window has the synthetic monitor ID `span`.
 
 ## Opening and Execution
 
@@ -346,11 +351,14 @@ unsubscribe function. Every event object has a `type`:
 | `fileSystemChanged` | `watchId`, `changes[]` | `desktop.watch` |
 | `systemStats` | `stats` | `subscribeSystemStats` |
 | `powerStatusChanged` | `onBattery`, `batteryPercent` | Automatic (AC plugged/unplugged) |
+| `monitorsChanged` | `currentMonitor`, `monitors[]` | A retained host window gets an updated display layout, including primary, work area or scale changes |
 | `desktopVisibilityChanged` | `visible` | Automatic (a maximized/fullscreen window covers this monitor, or uncovers it) |
 | `mediaChanged` | `nowPlaying` | `media.subscribe` |
 | `hotkeyPressed` | `hotkeyId` | `registerHotkey` |
 
-Well-behaved skins pause heavy animation work when `desktopVisibilityChanged`
+The host stops drawing covered skins by itself (`performance.pauseWhenFullscreenAppActive`),
+which also stops `requestAnimationFrame`. Timers keep running, so
+well-behaved skins still pause heavy work when `desktopVisibilityChanged`
 reports `visible: false` or `powerStatusChanged` reports battery power — nobody
 can see the pixels you are burning CPU on:
 

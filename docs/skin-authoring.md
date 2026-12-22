@@ -147,6 +147,19 @@ await term.start();
 
 See `samples/_lib/README.md` and the glyph skin for a complete integration.
 
+## Start From a Bundled Skin
+
+The [bundled skins](../skins) are plain HTML, CSS and JavaScript without a build step. Copy one under your own id:
+
+```powershell
+desktop-html skin scaffold my.skin --template vitrail
+desktop-html skin dev .\my.skin --watch
+```
+
+Sampler, Vitrail and Counterweight share `desk.js`, which does the plumbing every launcher needs and leaves the looks to the skin: `Desk.readItems()` lists the Desktop with names and icons, `Desk.watch()` follows changes, `Desk.open()` opens an item, `Desk.role()` tells whether this window is the main monitor or another one, and `Desk.hotspot()` adds an accessible button over something drawn on a canvas. Opened in an ordinary browser, it supplies a made-up Desktop, so a skin can be designed and screenshotted without showing anyone's files. Try `index.html?at=21:30&count=20` or `?role=second`.
+
+They also show the habit that matters most on a desktop: draw while something moves, then stop. A `requestAnimationFrame` loop that never ends keeps the processor busy all day.
+
 ## Live Desktop Launchers
 
 Launcher-style skins should prefer the live desktop listing API instead of hardcoding every icon. This lets the skin reflect the current user's Desktop plus the Public Desktop shortcuts that Windows shows for every user.
@@ -171,7 +184,7 @@ Skins may opt into the Hundred Rabbits 9-color SVG theme convention by including
 Scaffold a starter:
 
 ```powershell
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe skin scaffold my.rabbits --template rabbits --json
+desktop-html skin scaffold my.rabbits --template rabbits --json
 ```
 
 The helper exposes:
@@ -202,22 +215,42 @@ const monitors = await window.desktop.getMonitors();
 const virtualBounds = await window.desktop.getVirtualDesktopBounds();
 ```
 
-In per-monitor mode, each host WebView can receive its own current monitor. In spanning mode, the skin may be hosted over a virtual canvas.
+In per-monitor mode, choose the content from the host's monitor assignment.
+Use the WebView's viewport for sizing. Comparing `window.screenX` or
+`window.screenY` with physical monitor bounds can select the wrong screen
+when scaling changes. A primary display swap may leave both viewport sizes
+unchanged, so handle monitor changes as well as resizes.
+
+```js
+function render(monitor) {
+  if (monitor.id === "span") return renderSpanningBoard(monitor);
+  if (monitor.isPrimary) renderIcons();
+  else renderWidgets();
+}
+
+desktop.onEvent(event => {
+  if (event.type === "monitorsChanged") render(event.currentMonitor);
+});
+render(await desktop.getCurrentMonitor());
+```
 
 ## Validate and Install
 
 From the repository root:
 
 ```powershell
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe skin validate .\path\to\my-skin --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe skin install .\path\to\my-skin --force --json
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe skin activate example.my-skin --entry index.html --json
+desktop-html skin validate .\path\to\my-skin --json
+desktop-html skin install .\path\to\my-skin --force --json
+desktop-html skin activate example.my-skin --entry index.html --json
 ```
 
-If desktop.html is already running:
+A running desktop shows the result right away. While you work, `skin dev` does all three on every save, and these show what happened:
 
 ```powershell
-.\DesktopHtml.App\bin\Debug\net8.0-windows10.0.19041.0\desktop-html.exe skin reload --json
+desktop-html skin dev .\path\to\my-skin --watch
+desktop-html skin screenshot --out shot.png
+desktop-html skin console
+desktop-html perf
 ```
 
 ## Agent Checklist
@@ -230,4 +263,6 @@ Before handing a skin back:
 - No private absolute paths are hardcoded unless the user explicitly asked for a local-only personal skin.
 - Launch buttons call the bridge only from clear user actions.
 - `skin validate` passes.
+- `skin console` shows no errors, and a screenshot looks right on every monitor.
+- `perf` shows close to 0% CPU when nothing on the desktop moves.
 - The skin is installed with `skin install --force`.

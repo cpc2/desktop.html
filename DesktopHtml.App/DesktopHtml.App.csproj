@@ -1,12 +1,52 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <PropertyGroup>
+    <!-- WinExe: no console window at launch. Publishing adds desktop-html.com, the same program built for the console. -->
+    <OutputType>WinExe</OutputType>
+    <!-- windows10 TFM exposes WinRT (media sessions via SMTC); still runs on any Win10 1809+. -->
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <StartupObject>DesktopHtml.App.Program</StartupObject>
+    <AssemblyName>desktop-html</AssemblyName>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- Declares PerMonitorV2 DPI awareness; see app.manifest. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Overridden by the release workflow with -p:Version=<tag>. -->
+    <Version>0.1.0-dev</Version>
+  </PropertyGroup>
+
+  <!--
+    Published builds are compiled to native code: no runtime to install, load,
+    or JIT, which is most of what startup and idle memory used to go to. The
+    price is no reflection-based serialization and no built-in COM interop;
+    see Json.cs and WebView/Com.cs.
+  -->
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <!-- 70 MB of debug symbols have no place in an installer. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <WarningsAsErrors>$(WarningsAsErrors);IL2026;IL2070;IL2072;IL2075;IL3050;IL3051</WarningsAsErrors>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\DesktopHtml.Core\DesktopHtml.Core.csproj" />
+    <PackageReference Include="Velopack" Version="1.2.0" />
+    <!-- Only the native loader is used; the managed wrapper needs built-in COM. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4022.49" ExcludeAssets="all" GeneratePathProperty="true" />
+    <None Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll"
+          Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4022.49" />
-    <PackageReference Include="Velopack" Version="1.2.0" />
+    <!-- The bundled skins sit next to the program; BundledSkins copies them to the user's folder. -->
+    <None Include="..\skins\**" LinkBase="skins" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -14,34 +54,29 @@
     <EmbeddedResource Include="SettingsPage.html" />
   </ItemGroup>
 
-  <PropertyGroup>
-    <!-- WinExe: no console window at launch; CLI mode attaches to the parent console instead. -->
-    <OutputType>WinExe</OutputType>
-    <!-- windows10 TFM exposes WinRT (media sessions via SMTC); still runs on any Win10 1809+. -->
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
-    <StartupObject>DesktopHtml.App.Program</StartupObject>
-    <AssemblyName>desktop-html</AssemblyName>
-    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <!-- Declares PerMonitorV2 DPI awareness; see app.manifest. -->
-    <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!--
-      WFAC010 wants DPI configured via the WinForms ApplicationHighDpiMode,
-      but that only applies through ApplicationConfiguration.Initialize(),
-      which this WPF host (WinForms is tray-icon only) never calls; the
-      manifest is what WPF actually honors.
-    -->
-    <NoWarn>$(NoWarn);WFAC010</NoWarn>
-    <!-- Overridden by the release workflow with -p:Version=<tag>. -->
-    <Version>0.1.0-dev</Version>
-    <!-- Precompile to native code on publish so cold start skips most JIT work. -->
-    <PublishReadyToRun>true</PublishReadyToRun>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>false</SelfContained>
-  </PropertyGroup>
+  <!--
+    Shells do not wait for a windowed program or capture its output, so agents
+    and scripts could not use the CLI. Typing "desktop-html" finds the .com
+    first, which is the same file with its PE subsystem set to console.
+  -->
+  <UsingTask TaskName="CopyAsConsoleProgram" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Target ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var image = File.ReadAllBytes(Source);
+        var optionalHeader = BitConverter.ToInt32(image, 0x3C) + 24;
+        image[optionalHeader + 68] = 3; // IMAGE_SUBSYSTEM_WINDOWS_CUI
+        File.WriteAllBytes(Target, image);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="PublishConsoleProgram" AfterTargets="Publish">
+    <CopyAsConsoleProgram Source="$(PublishDir)$(AssemblyName).exe" Target="$(PublishDir)$(AssemblyName).com" />
+  </Target>
 
 </Project>

@@ -1,30 +1,25 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DesktopHtml.Core.Serialization;
 
 namespace DesktopHtml.Core.Configuration;
 
 public static class ConfigPatchService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
-    };
-
     public static DesktopHtmlConfig ApplyPatch(DesktopHtmlConfig config, JsonObject patch)
     {
-        var root = JsonSerializer.SerializeToNode(config, JsonOptions)?.AsObject()
+        var root = Json.ToNode(config)?.AsObject()
             ?? throw new InvalidOperationException("Could not serialize config.");
 
         MergeObject(root, patch);
 
-        return root.Deserialize<DesktopHtmlConfig>(JsonOptions)
+        return root.Deserialize(Json.Info<DesktopHtmlConfig>())
             ?? throw new InvalidOperationException("Config patch produced an invalid config.");
     }
 
     public static DesktopHtmlConfig SetPath(DesktopHtmlConfig config, string dottedPath, JsonNode? value)
     {
-        var root = JsonSerializer.SerializeToNode(config, JsonOptions)?.AsObject()
+        var root = Json.ToNode(config)?.AsObject()
             ?? throw new InvalidOperationException("Could not serialize config.");
 
         var segments = dottedPath.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -47,7 +42,7 @@ public static class ConfigPatchService
 
         current[segments[^1]] = value?.DeepClone();
 
-        return root.Deserialize<DesktopHtmlConfig>(JsonOptions)
+        return root.Deserialize(Json.Info<DesktopHtmlConfig>())
             ?? throw new InvalidOperationException("Config set produced an invalid config.");
     }
 
