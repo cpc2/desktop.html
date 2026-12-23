@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-html.long-dog",
+  "name": "The Long Dog",
+  "version": "1.0.0",
+  "author": "desktop.html",
+  "description": "One absurdly long dachshund, folded back and forth across the screen, with everything on your Desktop balanced on its back. Open something and the news ripples along the whole dog until it reaches the head, which lives on the second monitor and has opinions. It wears a wristwatch round its middle, birds move in on things you never touch, and it can be scratched.",
+  "entry": "index.html",
+  "entries": { "main": "index.html" },
+  "minimumDesktopHtmlVersion": "0.1.0",
+  "permissions": { "fullTrust": true, "network": false, "rawExecution": true }
+}
