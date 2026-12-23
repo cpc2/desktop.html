@@ -22,6 +22,9 @@ namespace DesktopHtml.App;
 internal sealed class DesktopHost : IDesktopHostActions
 {
     private static readonly TimeSpan RecoveryInterval = TimeSpan.FromSeconds(2);
+    // Windows lowers its desktop up to a few dozen milliseconds after the focus has moved on.
+    private static readonly TimeSpan RevealCheckInterval = TimeSpan.FromMilliseconds(15);
+    private const int RevealChecksPerFocusChange = 40;
     private static readonly TimeSpan DisplaySettleTime = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan TrimInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CoveredGrace = TimeSpan.FromSeconds(1);
@@ -38,6 +41,7 @@ internal sealed class DesktopHost : IDesktopHostActions
     private readonly List<SkinWindow> _windows = new();
     private readonly UiTimer _recoveryTimer;
     private readonly UiTimer _pauseTimer;
+    private readonly UiTimer _revealTimer;
     private readonly UiTimer _trimTimer;
     private long _allocatedAtLastTrim;
     private SettingsWindow? _settingsWindow;
@@ -48,6 +52,9 @@ internal sealed class DesktopHost : IDesktopHostActions
     private DateTimeOffset _lastOutOfPlaceReapplyUtc = DateTimeOffset.MinValue;
     private bool _displayChangePending;
     private bool _showDesktopActive;
+    // Show Desktop is still on, but something other than the desktop has focus: the taskbar, a tray flyout.
+    private bool _showDesktopUnfocused;
+    private int _revealChecksLeft;
     private bool _webViewFailureReported;
 
     public DesktopHost(AppPaths paths, DesktopHtmlConfig config, ConfigService configService, LogService log, BrowserHost browser)
@@ -61,6 +68,7 @@ internal sealed class DesktopHost : IDesktopHostActions
         _visibility = new DesktopVisibilityService(() => _windows.Select(window => window.TargetBounds));
         _recoveryTimer = new UiTimer(OnRecoveryTick);
         _trimTimer = new UiTimer(TrimMemory);
+        _revealTimer = new UiTimer(OnRevealCheck);
         _pauseTimer = new UiTimer(() =>
         {
             _pauseTimer!.Stop();
@@ -94,6 +102,7 @@ internal sealed class DesktopHost : IDesktopHostActions
     {
         _recoveryTimer.Stop();
         _pauseTimer.Stop();
+        _revealTimer.Stop();
         _trimTimer.Stop();
         _reveal.Dispose();
         _visibility.Dispose();
@@ -361,6 +370,11 @@ internal sealed class DesktopHost : IDesktopHostActions
                 ReapplyIfOutOfPlace();
             }
 
+            if (_showDesktopUnfocused)
+            {
+                EndShowDesktopIfLowered();
+            }
+
             _visibility.Refresh();
         }
         catch (Exception ex)
@@ -401,7 +415,14 @@ internal sealed class DesktopHost : IDesktopHostActions
     {
         foreach (var window in _windows)
         {
-            window.ApplyPlacement();
+            if (_showDesktopActive)
+            {
+                RaiseForShowDesktop(window);
+            }
+            else
+            {
+                window.ApplyPlacement();
+            }
         }
 
         return _placement.RecordPlacementReapply(reason, _windows.Count);
@@ -411,13 +432,51 @@ internal sealed class DesktopHost : IDesktopHostActions
     {
         if (isDesktop)
         {
+            _revealTimer.Stop();
             ApplyShowDesktop("foreground");
         }
-        else if (_showDesktopActive && _windows.All(host => host.Handle != window))
+        else if (_showDesktopActive && _windows.All(host => host.Handle != window) && !EndShowDesktopIfLowered())
         {
-            _showDesktopActive = false;
-            ReapplyPlacement("desktopRevealEnded");
-            _ = _log.DebugAsync("placement", "Show Desktop ended; restored desktop placement.");
+            _showDesktopUnfocused = true;
+            foreach (var host in _windows)
+            {
+                _placement.PlaceJustAboveDesktop(host);
+            }
+
+            _revealChecksLeft = RevealChecksPerFocusChange;
+            _revealTimer.Start(RevealCheckInterval);
+        }
+    }
+
+    private void OnRevealCheck()
+    {
+        if (!EndShowDesktopIfLowered() && --_revealChecksLeft <= 0)
+        {
+            _revealTimer.Stop(); // anything later is caught by the recovery timer
+        }
+    }
+
+    private bool EndShowDesktopIfLowered()
+    {
+        if (_placement.IsDesktopRaised())
+        {
+            return false;
+        }
+
+        _revealTimer.Stop();
+        _showDesktopActive = false;
+        _showDesktopUnfocused = false;
+        ReapplyPlacement("desktopRevealEnded");
+        _ = _log.DebugAsync("placement", "Show Desktop ended; restored desktop placement.");
+        return true;
+    }
+
+    private void RaiseForShowDesktop(SkinWindow window)
+    {
+        _placement.ApplyShowDesktopPlacement(window, _config);
+        if (_showDesktopUnfocused)
+        {
+            _placement.PlaceJustAboveDesktop(window);
         }
     }
 
@@ -426,15 +485,16 @@ internal sealed class DesktopHost : IDesktopHostActions
 
     private void ApplyShowDesktop(string reason)
     {
-        if (_showDesktopActive)
+        if (_showDesktopActive && !_showDesktopUnfocused)
         {
             return;
         }
 
         _showDesktopActive = true;
+        _showDesktopUnfocused = false;
         foreach (var window in _windows)
         {
-            _placement.ApplyShowDesktopPlacement(window, _config);
+            RaiseForShowDesktop(window);
         }
 
         _visibility.Refresh();

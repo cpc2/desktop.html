@@ -20,11 +20,14 @@ internal sealed class DesktopPlacementService
     private const long WsExAppWindow = 0x00040000L;
     private const long WsExTopmost = 0x00000008L;
     private const string ShowDesktopPlacementMode = "show-desktop";
+    private const uint GwHwndPrev = 3;
     private static readonly IntPtr HwndTopmost = new(-1);
+    private static readonly IntPtr HwndNoTopmost = new(-2);
     private static readonly IntPtr HwndBottom = new(1);
 
     private readonly LogService? _logService;
     private readonly Dictionary<IntPtr, PlacementState> _windowStates = new();
+    private BottomProbe? _bottomProbe;
 
     public DateTimeOffset? LastPlacementReapplyUtc { get; private set; }
     public string? LastPlacementReapplyReason { get; private set; }
@@ -187,6 +190,62 @@ internal sealed class DesktopPlacementService
                 false,
                 ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Whether Show Desktop is on. Windows then lifts Explorer's desktop above ordinary windows, so a window sent
+    /// to the bottom ends up below it. Which window has focus says nothing about that: the taskbar and tray
+    /// flyouts take focus while the desktop stays lifted.
+    /// </summary>
+    public bool IsDesktopRaised()
+    {
+        var desktop = FindDesktopIconWindow();
+        if (desktop == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        // A window of its own: moving one that owns others, like the service window, would drag the skins along.
+        _bottomProbe ??= new BottomProbe();
+        NativeMethods.SetWindowPos(
+            _bottomProbe.Handle,
+            HwndBottom,
+            0,
+            0,
+            0,
+            0,
+            SetWindowPosFlags.NoMove | SetWindowPosFlags.NoSize | SetWindowPosFlags.NoActivate);
+        return EnumerateTopLevelWindows().FirstOrDefault(window => window == desktop || window == _bottomProbe.Handle) == desktop;
+    }
+
+    /// <summary>
+    /// Leaves the topmost band but stays right on top of Explorer's lifted desktop, so whatever took focus
+    /// during Show Desktop is not covered by the skin.
+    /// </summary>
+    public void PlaceJustAboveDesktop(SkinWindow window)
+    {
+        const SetWindowPosFlags orderOnly =
+            SetWindowPosFlags.NoMove | SetWindowPosFlags.NoSize | SetWindowPosFlags.NoActivate | SetWindowPosFlags.NoOwnerZOrder;
+        NativeMethods.SetWindowPos(window.Handle, HwndNoTopmost, 0, 0, 0, 0, orderOnly);
+        var lowestAboveDesktop = NativeMethods.GetWindow(FindDesktopIconWindow(), GwHwndPrev);
+        if (lowestAboveDesktop != IntPtr.Zero && lowestAboveDesktop != window.Handle)
+        {
+            NativeMethods.SetWindowPos(window.Handle, lowestAboveDesktop, 0, 0, 0, 0, orderOnly);
+        }
+    }
+
+    /// <summary>The top-level window that holds the desktop icons: Progman, or a WorkerW on some systems.</summary>
+    private static IntPtr FindDesktopIconWindow()
+    {
+        var progman = NativeMethods.FindWindow("Progman", null);
+        if (progman != IntPtr.Zero
+            && NativeMethods.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+        {
+            return progman;
+        }
+
+        return EnumerateTopLevelWindows().FirstOrDefault(window =>
+            NativeMethods.FindWindowEx(window, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero);
     }
 
     public PlacementDiagnostics BuildDiagnostics(DesktopHtmlConfig config, IEnumerable<SkinWindow> windows)
@@ -742,6 +801,12 @@ internal sealed class DesktopPlacementService
         string? ParentHandle,
         string? LastPlacementError);
 
+    /// <summary>A hidden window that shows where the bottom of the window stack is.</summary>
+    private sealed class BottomProbe : NativeWindow
+    {
+        public BottomProbe() => CreateHandle("desktop-html-bottom", Win32.WsPopup, Win32.WsExToolWindow, default);
+    }
+
     private sealed record WorkerWAttachResult(bool Attached, IntPtr WorkerWHandle, string? ErrorMessage)
     {
         public static WorkerWAttachResult Success(IntPtr workerWHandle) => new(true, workerWHandle, null);
@@ -773,6 +838,9 @@ internal sealed class DesktopPlacementService
 
         [DllImport("user32.dll")]
         public static extern int GetSystemMetrics(int index);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr handle, uint relation);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr GetParent(IntPtr handle);
