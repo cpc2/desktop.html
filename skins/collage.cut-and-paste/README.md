@@ -17,13 +17,13 @@ faded sheet of Wikimedia Commons ephemera:
 | spread | what's on it | backdrop | printed as |
 | --- | --- | --- | --- |
 | MAKE | creative tools | a patent drawing | glossy colour magazine, riso teal/orange |
-| MACHINES | AI, code and folders | a handwritten ledger | newsprint, xerox and b&w |
+| MACHINES | thinking, tools and folders | a handwritten ledger | newsprint, xerox and b&w |
 | PLAY | games | a Game of the Goose board | comic dots and 70s colour |
-| OUT THERE | web, VR, remote machines, downloads | a 1689 world map | cyanotype and riso blue + pink |
+| OUT THERE | web, travel and downloads | a 1689 world map | cyanotype and riso blue + pink |
 
 Every Desktop item is a Commons photo cut out with the same AI Collage Studio uses, then printed, cut, crumpled and
 taped by Collage Studio's paper engine (`src/render.js`) each time the skin loads, in the treatment chosen for it in
-[art.js](art.js), with a typewriter label. Steam is a locomotive, Firefox a red panda, Devin the Mechanical Turk,
+[art.js](art.js), with a typewriter label. The browser is a red panda, Chess the Mechanical Turk,
 a Projects folder is Ada Lovelace. Anything it has no picture for gets one by kind (see below).
 
 **The other monitor** is the newsroom ([newsroom.js](newsroom.js)):

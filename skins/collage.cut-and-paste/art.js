@@ -4,9 +4,9 @@
 // The board spans both monitors. The primary screen holds the apps as four spreads, each glued onto a torn sheet
 // of ephemera from Wikimedia Commons with plenty of bare board between them:
 //   MAKE       creative tools               on a patent drawing      glossy colour magazine, cream sticker rims
-//   MACHINES   AI, code and folders        on a handwritten ledger  newsprint, xerox and b&w, a few red accents
+//   MACHINES   thinking, tools and folders on a handwritten ledger  newsprint, xerox and b&w, a few red accents
 //   PLAY       games                        on a Game of the Goose   comic-book and 70s colour
-//   OUT THERE  web, VR, remotes, downloads  on a 1689 world map      cyanotype and risograph blue + pink
+//   OUT THERE  web, travel and downloads    on a 1689 world map      cyanotype and risograph blue + pink
 // The other screen is the newsroom (see `newsroom` below): the clock, a wall calendar, Wikipedia's picture of
 // the day, a market chart and the latest BBC World cuttings.
 //
@@ -101,55 +101,55 @@ window.ART = {
   // Desktop items with a picture of their own, by name. `also` lists other names for the same thing.
   items: {
     // MAKE
-    'GIMP':                     { zone: 'make', look: 'magazine', edge: 'sticker', size: 160, hero: true, label: 'red' },
-    'Nomad Sculpt':             { zone: 'make', look: 'riso-make', edge: 'sticker', size: 170, hero: true },
-    'ComfyUI':                  { zone: 'make', look: 'magazine', edge: 'sticker', size: 165 },
-    'Bambu Studio':             { zone: 'make', look: 'magazine', edge: 'sticker', size: 135, tape: 'top' },
-    'Inkscape':                 { zone: 'make', look: 'magazine', edge: 'sticker', size: 120, label: 'mustard' },
+    'Pictures':                 { zone: 'make', look: 'magazine', edge: 'sticker', size: 160, hero: true, label: 'red', also: ['Photos', 'Adobe Photoshop', 'Krita', 'Paint.NET'] },
+    'Sculpture':                { zone: 'make', look: 'riso-make', edge: 'sticker', size: 170, hero: true, also: ['ZBrush'] },
+    'Living room':              { zone: 'make', look: 'magazine', edge: 'sticker', size: 165, also: ['SketchUp', 'Sweet Home 3D'] },
+    'Wallpapers':               { zone: 'make', look: 'magazine', edge: 'sticker', size: 135, tape: 'top', also: ['Wallpaper'] },
+    'Writing':                  { zone: 'make', look: 'magazine', edge: 'sticker', size: 120, label: 'mustard', also: ['Notepad', 'Microsoft Word', 'Word', 'LibreOffice Writer'] },
     'Blender':                  { zone: 'make', look: 'riso-make', edge: 'sticker', size: 120 },
-    'Unity Hub':                { zone: 'make', look: 'magazine', edge: 'sticker', size: 120 },
-    'Aseprite':                 { zone: 'make', look: 'photo', edge: 'hand cut', size: 130, tape: 'corners' },
-    'Comfy Desktop':            { zone: 'make', look: '70s', edge: 'sticker', size: 120 },
+    'Workshop':                 { zone: 'make', look: 'magazine', edge: 'sticker', size: 120, also: ['FreeCAD', 'Autodesk Fusion'] },
+    'Mosaic':                   { zone: 'make', look: 'photo', edge: 'hand cut', size: 130, tape: 'corners', also: ['Piskel'] },
+    'Furniture':                { zone: 'make', look: '70s', edge: 'sticker', size: 120, also: ['IKEA'] },
     'desktop.html':             { zone: 'make', look: 'magazine', edge: 'sticker', size: 125, label: 'ransom' },
     // PLAY
-    'Steam':                    { zone: 'play', look: 'magazine', edge: 'sticker', size: 215, hero: true, label: 'red' },
-    'DOSBox':                   { zone: 'play', look: '70s', edge: 'sticker', size: 150, hero: true },
-    'Epic Games Launcher':      { zone: 'play', look: 'comic', edge: 'sticker', size: 150 },
-    'Prism Launcher':           { zone: 'play', look: 'magazine', edge: 'sticker', size: 145, also: ['Minecraft Launcher', 'Minecraft'] },
-    'Portal 2':                 { zone: 'play', look: 'sun-bleached', edge: 'scissors', size: 130 },
-    'Control':                  { zone: 'play', look: 'xerox', edge: 'torn', size: 125, label: 'red' },
-    'Games':                    { zone: 'play', look: 'magazine', edge: 'sticker', size: 115, label: 'ransom', also: ['games'] },
-    'Stremio':                  { zone: 'play', look: 'b&w photo', edge: 'scissors', size: 110, also: ['VLC media player'] },
-    'BeamNG.drive':             { zone: 'play', look: '70s', edge: 'sticker', size: 98, label: 'mustard' },
+    'Model trains':             { zone: 'play', look: 'magazine', edge: 'sticker', size: 215, hero: true, label: 'red', also: ['Trains', 'Train Simulator'] },
+    'Old computers':            { zone: 'play', look: '70s', edge: 'sticker', size: 150, hero: true, also: ['RetroArch', 'ScummVM'] },
+    'Strategy':                 { zone: 'play', look: 'comic', edge: 'sticker', size: 150, also: ['Age of Empires II', 'Total War'] },
+    'Minecraft':                { zone: 'play', look: 'magazine', edge: 'sticker', size: 145, also: ['Minecraft Launcher'] },
+    'Gardening':                { zone: 'play', look: 'sun-bleached', edge: 'scissors', size: 130, also: ['Garden', 'Stardew Valley'] },
+    'Architecture':             { zone: 'play', look: 'xerox', edge: 'torn', size: 125, label: 'red', also: ['Cities Skylines', 'SimCity'] },
+    'Board games':              { zone: 'play', look: 'magazine', edge: 'sticker', size: 115, label: 'ransom', also: ['Games', 'games'] },
+    'Films':                    { zone: 'play', look: 'b&w photo', edge: 'scissors', size: 110, also: ['Movies', 'VLC media player'] },
+    'Racing':                   { zone: 'play', look: '70s', edge: 'sticker', size: 98, label: 'mustard', also: ['Forza Horizon 5', 'Assetto Corsa'] },
     // MACHINES
-    'ChatGPT':                  { zone: 'machines', look: 'magazine', edge: 'sticker', size: 155, hero: true, label: 'red' },
-    'Devin':                    { zone: 'machines', look: 'magazine', edge: 'sticker', size: 150, label: 'mustard', also: ['Cursor'] },
-    'Antigravity':              { zone: 'machines', look: 'newsprint', edge: 'sticker', size: 150, hero: true, also: ['Windsurf'] },
-    'Visual Studio Code':       { zone: 'machines', look: 'b&w photo', edge: 'sticker', size: 145, also: ['VSCodium'] },
-    'Hermes':                   { zone: 'machines', look: 'xerox', edge: 'sticker', size: 125 },
-    'Tabby Terminal':           { zone: 'machines', look: 'newsprint', edge: 'sticker', size: 130, also: ['Tabby', 'Terminal', 'Windows Terminal'] },
-    'OpenCode':                 { zone: 'machines', look: 'engraving', edge: 'sticker', size: 125, label: 'mustard' },
-    'x64dbg':                   { zone: 'machines', look: 'magazine', edge: 'sticker', size: 95 },
-    'PowerShell':               { zone: 'machines', look: '70s', edge: 'sticker', size: 88 },
+    'Parrot':                   { zone: 'machines', look: 'magazine', edge: 'sticker', size: 155, hero: true, label: 'red', also: ['Microsoft Copilot', 'Copilot', 'Gemini'] },
+    'Chess':                    { zone: 'machines', look: 'magazine', edge: 'sticker', size: 150, label: 'mustard', also: ['Lichess', 'Chess.com'] },
+    'Space':                    { zone: 'machines', look: 'newsprint', edge: 'sticker', size: 150, hero: true, also: ['Stellarium', 'Kerbal Space Program'] },
+    'Calculator':               { zone: 'machines', look: 'b&w photo', edge: 'sticker', size: 145, also: ['Microsoft Excel', 'Excel', 'LibreOffice Calc'] },
+    'Museum':                   { zone: 'machines', look: 'xerox', edge: 'sticker', size: 125, also: ['History'] },
+    'Cats':                     { zone: 'machines', look: 'newsprint', edge: 'sticker', size: 130, also: ['Cat'] },
+    'Passwords':                { zone: 'machines', look: 'engraving', edge: 'sticker', size: 125, label: 'mustard', also: ['KeePass', 'KeePassXC', '1Password'] },
+    'Bugs':                     { zone: 'machines', look: 'magazine', edge: 'sticker', size: 95, also: ['Bug reports'] },
+    'Recipes':                  { zone: 'machines', look: '70s', edge: 'sticker', size: 88, also: ['Cooking'] },
     // MACHINES: folders
     'Projects':                 { zone: 'machines', look: 'old photo', edge: 'sticker', size: 120, label: 'ransom', also: ['projects', 'Code', 'code'] },
     'New folder':               { zone: 'machines', look: 'old photo', edge: 'scissors', size: 100, also: ['Misc', 'misc'] },
     'Programs':                 { zone: 'machines', look: 'xerox', edge: 'sticker', size: 90, also: ['Software', 'software'] },
-    // OUT THERE: web and on-air
-    'Firefox':                  { zone: 'out', look: 'magazine', edge: 'sticker', size: 150, hero: true, label: 'red', also: ['Firefox Developer Edition', 'Firefox Nightly'] },
-    'OBS Studio':               { zone: 'out', look: 'riso-out', edge: 'sticker', size: 110 },
-    'Google Earth Pro':         { zone: 'out', look: 'riso-out', edge: 'sticker', size: 100, also: ['Google Earth'] },
-    'Discord Canary':           { zone: 'out', look: 'magazine', edge: 'sticker', size: 100, label: 'mustard', also: ['Discord', 'Discord PTB'] },
-    'Paseo':                    { zone: 'out', look: 'old photo', edge: 'scissors', size: 105 },
-    // OUT THERE: VR, privacy and remote machines
-    'SteamVR':                  { zone: 'out', look: 'cyanotype', edge: 'sticker', size: 135, hero: true, label: 'red' },
-    'Proton VPN':               { zone: 'out', look: 'cyanotype', edge: 'scissors', size: 130 },
-    'RustDesk':                 { zone: 'out', look: 'old photo', edge: 'sticker', size: 110 },
-    'VMware Workstation Pro':   { zone: 'out', look: 'magazine', edge: 'sticker', size: 105, also: ['VMware Workstation 17 Player', 'Oracle VirtualBox'] },
-    'Bitwarden':                { zone: 'out', look: 'cyanotype', edge: 'scissors', size: 100 },
-    'Tor Browser':              { zone: 'out', look: 'b&w photo', edge: 'sticker', size: 130, tape: 'top' },
+    // OUT THERE: the web, maps and pictures
+    'Browser':                  { zone: 'out', look: 'magazine', edge: 'sticker', size: 150, hero: true, label: 'red', also: ['Google Chrome', 'Microsoft Edge', 'Brave', 'Vivaldi'] },
+    'Home movies':              { zone: 'out', look: 'riso-out', edge: 'sticker', size: 110, also: ['Videos', 'DaVinci Resolve'] },
+    'Atlas':                    { zone: 'out', look: 'riso-out', edge: 'sticker', size: 100, also: ['Maps', 'Google Maps'] },
+    'Birdsong':                 { zone: 'out', look: 'magazine', edge: 'sticker', size: 100, label: 'mustard', also: ['Spotify', 'Music'] },
+    'Old photos':               { zone: 'out', look: 'old photo', edge: 'scissors', size: 105, also: ['Family photos'] },
+    // OUT THERE: going places and dressing up
+    'Stereoscope':              { zone: 'out', look: 'cyanotype', edge: 'sticker', size: 135, hero: true, label: 'red', also: ['3D photos'] },
+    'Travel':                   { zone: 'out', look: 'cyanotype', edge: 'scissors', size: 130, also: ['Flights', 'Holidays'] },
+    'Writing desk':             { zone: 'out', look: 'old photo', edge: 'sticker', size: 110, also: ['Letters', 'Remote Desktop Connection'] },
+    'Russian dolls':            { zone: 'out', look: 'magazine', edge: 'sticker', size: 105, also: ['Backups', 'Oracle VirtualBox'] },
+    'Armour':                   { zone: 'out', look: 'cyanotype', edge: 'scissors', size: 100, also: ['Windows Security'] },
+    'Carnival':                 { zone: 'out', look: 'b&w photo', edge: 'sticker', size: 130, tape: 'top', also: ['Theatre', 'Costumes'] },
     // OUT THERE: what comes down from it
-    'JDownloader2':             { zone: 'out', look: 'magazine', edge: 'sticker', size: 95, label: 'red', also: ['JDownloader 2', 'qBittorrent'] },
+    'Cleaning':                 { zone: 'out', look: 'magazine', edge: 'sticker', size: 95, label: 'red', also: ['CCleaner', 'BleachBit'] },
     'Downloads':                { zone: 'out', look: 'magazine', edge: 'sticker', size: 92 },
     // and where it all goes in the end (the skin adds the Recycle Bin itself; it isn't a file on the Desktop)
     'Recycle Bin':              { zone: 'out', look: 'old photo', edge: 'scissors', size: 115, label: 'type' },
