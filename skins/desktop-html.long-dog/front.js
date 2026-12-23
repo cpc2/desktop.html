@@ -23,24 +23,24 @@
   async function start({ way }) {
     const stage = Stage, { move, over, redraw } = stage, spots = document.getElementById('spots');
     const f = { lid: .45, look: [-.8, .05], brow: 0, ear: 0, squint: 0, open: 0, nod: 0, tag: 0 }, REST = .45, today = () => Desk.now().toDateString();
-    let items = [], k = 1, x = 0, y = 0, points = [], from = { T: 64, up: 60 }, enter = 0, lump = -1, boil = 0, bubble = null, tower = [], asleep = false, busy = false, zs = [], shout = null, clock = '';
+    let items = [], k = 1, x = 0, y = 0, points = [], from = { T: 64, up: 60 }, enter = 0, lump = -1, boil = 0, bubble = null, tower = [], asleep = false, busy = false, wash = null, zs = [], shout = null, clock = '';
     let kept = await Desk.store.get('nose', null); if (kept?.day !== today()) kept = { day: today(), ids: [] };
 
     const time = (d) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
     function measure() {
       stage.measure(); const { W, H } = stage; k = Math.min(H * .054, W * .0305); const a = k * 13 + W * .075, X = (v) => way < 0 ? v : W - v; x = X(a); y = H - k * 6.35;
-      points = [[X(W * 1.05), H - from.up], [X(W * .985), H - from.up - 2], [X(W * .93), H - from.up - H * .1], [X(W * .955), H * .56], [X(W * .94), H * .27], [X((W * .94 + a + k * 10.5) / 2), H * .115], [X(a + k * 10.5), H * .27], ...(y - k * 3.4 - H * .27 > k * 9 ? [[X(a + k * 10.4), (H * .27 + y) / 2], [X(a + k * 10.3), y - k * 6.6]] : []), [X(a + k * 10.1), y - k * 3.4], [X(a + k * 9), y - k * .72], [X(a + k * 6.3), y + k * .42], [X(a + k * 4.3), y + k * .4]];
+      points = [[X(W * 1.05), H - from.up], [X(W * .985), H - from.up - 2], [X(W * .93), H - from.up - H * .1], [X(W * .955), H * .56], [X(W * .94), H * .27], [X((W * .94 + a + k * 10.5) / 2), H * .115], [X(a + k * 10.5), H * .27], ...(y - k * 3.4 - H * .27 > k * 9 ? [[X(a + k * 10.4), (H * .27 + y) / 2], [X(a + k * 10.3), y - k * 6.6]] : []), [X(a + k * 10.1), y - k * 3.4], [X(a + k * 9), y - k * .72], [X(a + k * 6.3), y + k * .42], [X(a + k * 4.3), y + k * .4]]; wash?.measure({ W, H, k, a, limit: y - k * 3.85 });
     }
     const slide = () => ({ x: (1 - enter) * -way * (stage.W * .75) }), still = stage.layer();
     stage.paint = (g) => {
-      if (enter <= 0) return; const s = slide(); g.save(); g.translate(s.x, 0);
+      if (enter <= 0) return; const s = slide(); wash?.paint(g); g.save(); g.translate(s.x, 0);
       still(`${stage.ground}|${lump.toFixed(3)}|${from.T}|${from.up}`, (q) => {
         q.fillStyle = Ink.dots(q, INK, .34, 9); q.beginPath(); q.roundRect(way < 0 ? k * .6 : stage.W - k * 26, stage.H - k * .62, k * 25.4, k * .5, 9); q.fill();
         Dog.paw(q, x + way * k * 7.4, stage.H - k * .55, k * .95, way, { color: '#e8622a' }); Dog.neck(q, points, from.T, k * 4.95, { lump });
       }, s.x);
       for (const t of tower) if (!t.gone) thing(g, t);
-      Dog.head(g, x, y + Math.sin(f.nod) * k * .2, k, way, f, { boil });
-      Dog.paw(g, x + way * k * 4.4, stage.H - k * .3, k, way, { boil }); Dog.tag(g, x - way * k * 4.9, y + k * 3.5, k, clock, boil); g.restore();
+      Dog.head(g, x, y + Math.sin(f.nod) * k * .2, k, way, f, { boil, hat: wash?.hat });
+      Dog.paw(g, x + way * k * 4.4, stage.H - k * .3, k, way, { boil }); Dog.tag(g, x - way * k * 4.9, y + k * 3.5, k, clock, boil); g.restore(); if (enter >= 1) wash?.ground(g);
       for (const t of tower) if (t.free) thing(g, t);
       for (const z of zs) { g.globalAlpha = z.a; write(g, 'Z', z.x, z.y, z.size, { seed: 3, weight: .24 }); g.globalAlpha = 1; }
       if (shout) { g.save(); g.translate(shout.x, shout.y); g.rotate(shout.turn); g.scale(shout.grow, shout.grow); write(g, shout.text, 0, 0, k * 3.1, { weight: .42, seed: 5 }); write(g, shout.text, 0, 0, k * 3.1, { weight: .22, seed: 5, color: PAPER }); g.restore(); }
@@ -70,7 +70,7 @@
       await over(.62, (t) => { const s = t * t; f.lid = mix(lid, .85, s); f.nod = -.9 * s + Math.sin(t * 40) * .05 * s; f.open = s; f.brow = s; f.ear = s * .25; wobble(); stack(); });
       const all = tower.filter((t) => !t.free); all.forEach((t, i) => { t.free = true; t.spot?.remove(); t.vx = way * (500 + 420 * i + Math.random() * 300); t.vy = -700 - Math.random() * 700 - i * 60; t.vt = way * (4 + Math.random() * 9); }); shout = { text: 'ACHOO!', x: x + way * k * 2.2, y: y - k * 7.2, turn: way * -.08, grow: .4 };
       if (all.length) move((dt) => { all.forEach((t) => { t.vy += 1900 * dt; t.x += t.vx * dt; t.y += t.vy * dt; t.turn += t.vt * dt; }); if (all.every((t) => t.y > stage.H + 260 || t.x < -300 || t.x > stage.W + 300)) { tower = tower.filter((t) => !all.includes(t)); return false; } });
-      await over(.13, (t) => { f.nod = mix(-.9, 1.5, t); f.open = 1 - t * .4; f.squint = 1; f.lid = .9; f.ear = mix(.25, 1, t); shout.grow = mix(.4, 1.08, t); boil = (boil + 10) % 30; }); keep();
+      await over(.13, (t) => { f.nod = mix(-.9, 1.5, t); f.open = 1 - t * .4; f.squint = 1; f.lid = .9; f.ear = mix(.25, 1, t); if (t === 1) wash?.gust(1.5); shout.grow = mix(.4, 1.08, t); boil = (boil + 10) % 30; }); keep();
       await over(.75, (t) => { f.nod = 1.5 * (1 - t) ** 2; f.open = .6 * (1 - t); f.ear = (1 - t) ** 2 * Math.cos(t * 9); shout.grow = 1.08 - t * .08; }); await wait(450); shout = null; f.ear = 0; await over(.5, (t) => { f.squint = 1 - t; f.lid = mix(.9, REST, t); f.brow = 1 - t; });
       busy = false; say(pick(all.length ? ['Better.', 'I had been holding that in.', 'Sorry. That was everything you did today.', 'Bless me.'] : ['There was nothing on it. I just wanted to.', 'Bless me.']));
     }
@@ -102,21 +102,24 @@
 
     // ---------------------------------------------------------------- begin
     stage.hear('news', ({ news: n }) => news(n)); stage.hear('look', ({ x: a, y: b }) => { if (asleep) stir(); see(-1, (b - .6) * 1.2); }); stage.hear('pet', pet); stage.hear('sleep', () => { if (!asleep) doze(); }); stage.hear('wake', () => { if (asleep) stir(); }); stage.hear('sound', ({ on }) => { stage.sound = on; });
-    let inside = false; const come = () => { if (inside) return; inside = true; if (Desk.still) { enter = 1; redraw(); return; } over(1.15, (t) => { enter = 1 + 1.4 * (t - 1) ** 3 + .4 * (t - 1) ** 2; f.nod = Math.sin(t * 22) * .3 * (1 - t); f.ear = Math.max(0, Math.sin(t * 22)) * .4 * (1 - t); stack(); wobble(); }).then(() => { enter = 1; f.nod = f.ear = 0; stack(); place(); redraw(); }); };
+    let inside = false; const come = () => { if (inside) return; inside = true; if (Desk.still) { enter = 1; redraw(); wash?.arrive(); return; } over(1.15, (t) => { enter = 1 + 1.4 * (t - 1) ** 3 + .4 * (t - 1) ** 2; f.nod = Math.sin(t * 22) * .3 * (1 - t); f.ear = Math.max(0, Math.sin(t * 22)) * .4 * (1 - t); stack(); wobble(); }).then(() => { enter = 1; f.nod = f.ear = 0; stack(); place(); redraw(); wash?.arrive(); }); };
     stage.hear('coming', come); stage.hear('body', (b) => { from = { T: b.T, up: b.up }; measure(); redraw(); if (b.here) come(); });
     clock = time(Desk.now()); measure(); stage.say('hello'); if (!Desk.bridge) { from = { T: 64, up: 58 }; measure(); }
-    items = await Desk.readItems(); if (!Desk.bridge && !kept.ids.length) kept.ids = ['Tea', 'Rocket', 'Letters', 'Fox'].filter((n) => items.some((i) => i.id === n)); tower = kept.ids.map((id) => items.find((i) => i.id === id)).filter(Boolean).slice(-MOST).map(print); stack(); place();
+    await Looks.read(); items = await Looks.dress(await Desk.readItems()); if (!Desk.bridge && !kept.ids.length) kept.ids = ['Tea', 'Rocket', 'Letters', 'Fox'].filter((n) => items.some((i) => i.id === n)); tower = kept.ids.map((id) => items.find((i) => i.id === id)).filter(Boolean).slice(-MOST).map(print); stack(); place();
+    wash = await Wash.start({ stage, way, say }); measure(); if (inside && enter >= 1) wash?.arrive(); (async function muse() { await wait(12e5 + Math.random() * 18e5); if (!asleep && !busy && !bubble && !document.hidden) { const r = wash.remark(); if (r) say(r); } muse(); })();
     setTimeout(come, Desk.bridge ? 7000 : 50); // should the other end never answer
     spots.addEventListener('contextmenu', (e) => e.stopPropagation());
     addEventListener('click', (e) => { if (e.target.closest?.('.spot, .menu')) return; const u = (e.clientX - x) * way / k, v = (e.clientY - y) / k; if (u > 10.4 && u < 13.2 && v > -1.7 && v < 1.4) sneeze(); });
-    addEventListener('contextmenu', (e) => Desk.openMenu(e.clientX, e.clientY, [['Tickle its nose', sneeze], [stage.sound ? 'Hush the dog' : 'Let the dog be heard', () => { stage.sound = !stage.sound; Desk.store.set('sound', stage.sound); stage.say('sound', { on: stage.sound }); stage.noise('boof'); }], ...(Desk.bridge ? [['Settings of desktop.html', Desk.settings]] : [])]));
+    addEventListener('contextmenu', (e) => Desk.openMenu(e.clientX, e.clientY, [['Ask how it is', () => say(wash.remark() || 'Long. Thank you.')], ['Tickle its nose', sneeze], ...wash.menu().map(([label, act]) => [label, () => act(e.clientX, e.clientY)]), [stage.sound ? 'Hush the dog' : 'Let the dog be heard', () => { stage.sound = !stage.sound; Desk.store.set('sound', stage.sound); stage.say('sound', { on: stage.sound }); stage.noise('boof'); }], ...(Desk.bridge ? [['Settings of desktop.html', Desk.settings]] : [])]));
     const drop = (gone) => { if (gone.length) { gone.forEach((t) => t.spot?.remove()); tower = tower.filter((t) => !gone.includes(t)); keep(); stack(); place(); redraw(); } };
-    Desk.watch(async (list) => { items = list; drop(tower.filter((t) => !items.some((i) => i.id === t.item.id))); });
+    const reprint = () => { tower.forEach((t) => t.spot?.remove()); tower = tower.filter((t) => !t.free).map((t) => print(items.find((i) => i.id === t.item.id) || t.item)); stack(); place(); redraw(); };
+    stage.hear('looks', async () => { await Looks.read(); await Looks.dress(items); reprint(); });
+    Desk.watch(async (list) => { items = await Looks.dress(list); drop(tower.filter((t) => !items.some((i) => i.id === t.item.id))); });
     stage.hear('off', ({ id, text }) => { drop(tower.filter((t) => t.item.id === id)); if (asleep) stir(); say(text); });
-    Desk.everyMinute((now) => { clock = time(now); stage.ground = Ink.GROUNDS[Ink.hour(now)]; if (kept.day !== today()) { tower.forEach((t) => t.spot?.remove()); tower = []; keep(); } redraw(); });
-    Desk.resized(() => { measure(); tower.forEach((t) => t.spot?.remove()); tower = tower.filter((t) => !t.free).map((t) => print(t.item)); stack(); place(); redraw(); });
+    Desk.everyMinute((now) => { clock = time(now); wash.minute(now); stage.ground = Ink.GROUNDS[Ink.hour(now)]; if (kept.day !== today()) { tower.forEach((t) => t.spot?.remove()); tower = []; keep(); } redraw(); });
+    Desk.resized(() => { measure(); reprint(); });
     (async function blink() { for (;;) { await wait(7000 + Math.random() * 15000); if (asleep || busy || content > 0 || document.hidden) continue; if (Math.random() < .3) await over(.5, (t) => { f.ear = Math.sin(t * Math.PI) * .22; }); else { const l = f.lid; await over(.32, (t) => { f.lid = mix(l, 1, Math.sin(t * Math.PI)); }); f.lid = l; redraw(); } } })();
-    window.LongDog = { f, news, sneeze, pet, doze, stir, say, stage, get tower() { return tower; }, get in() { return enter; } };
+    window.LongDog = { wash, f, news, sneeze, pet, doze, stir, say, stage, get tower() { return tower; }, get in() { return enter; } };
   }
   window.Front = { start, words };
 })();

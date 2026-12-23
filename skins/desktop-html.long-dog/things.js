@@ -26,6 +26,17 @@
     }
     g.putImageData(image, 0, 0); return c;
   }
+  /** Photographs keep colours of their own: a lighter one for the paper, a darker one for the dots. */
+  function photo(c, cell) {
+    const g = c.getContext('2d'), image = g.getImageData(0, 0, c.width, c.height), px = image.data, w = c.width, cs = Math.cos(.62) / cell, sn = Math.sin(.62) / cell, tally = new Uint32Array(256); let seen = 0;
+    for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 109) { tally[(px[i] * 77 + px[i + 1] * 151 + px[i + 2] * 28) >> 8]++; seen++; } const at = (share) => { let n = 0, v = 0; while (v < 255 && (n += tally[v]) < seen * share) v++; return v; }, lo = Math.min(90, at(.02)), k = 255 / Math.max(90, at(.98) - lo);
+    for (let y = 0, i = 0; y < c.height; y++) for (let x = 0; x < w; x++, i += 4) {
+      if (px[i + 3] < 110) { px[i + 3] = 0; continue; }
+      const u = (x * cs + y * sn) * Math.PI * 2, v = (y * cs - x * sn) * Math.PI * 2, dot = .5 + (Math.cos(u) + Math.cos(v)) * .235, grey = (px[i] * .3 + px[i + 1] * .59 + px[i + 2] * .11 - lo) * k, lum = 255 * Math.max(0, Math.min(1, grey / 255)) ** .8, dark = 1 - lum / 255 > dot;
+      for (let j = 0; j < 3; j++) { const own = lum + ((px[i + j] - lo) * k - grey) * 1.35; px[i + j] = dark ? own * .62 + [27, 20, 36][j] * .3 : own * .8 + [255, 242, 216][j] * .24; } px[i + 3] = 255;
+    }
+    g.putImageData(image, 0, 0); return c;
+  }
   function silhouette(c, color) { const s = Desk.canvas(c.width, c.height), g = s.getContext('2d'); g.drawImage(c, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, s.width, s.height); return s; }
   /** How far down the picture reaches, 0 to 1: a wide icon has air beneath it, and things should stand, not float. */
   function sole(icon) { const c = Desk.canvas(32), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(icon, 0, 0, 32, 32); const px = g.getImageData(0, 0, 32, 32).data; for (let y = 31; y >= 0; y--) for (let x = 0; x < 32; x++) if (px[(y * 32 + x) * 4 + 3] > 90) return (y + 1) / 32; return 1; }
@@ -41,14 +52,14 @@
     return { c, side, foot, top: top || foot * .5 };
   }
 
-  function appliance(icon, size, dpr, lit, seed) {
-    const s = sheet(size, dpr), g = s.g, w = Math.max(2, size * .034), box = size * .93, drop = box * (1 - sole(icon)), n = 22, px = Math.round(box * dpr);
+  function appliance(icon, size, dpr, lit, seed, reach = 0) {
+    const s = sheet(size, dpr), g = s.g, w = Math.max(2, size * .034), box = size * .93 * (reach || 1), drop = box * (1 - sole(icon)), n = 22, px = Math.round(box * dpr);
     const small = Desk.canvas(px), sg = small.getContext('2d', { willReadFrequently: true }); sg.imageSmoothingQuality = 'high'; sg.drawImage(icon, 0, 0, px, px);
     const hard = Desk.canvas(px), hg = hard.getContext('2d'); for (let i = 0; i < 3; i++) hg.drawImage(small, 0, 0); // firm up soft shadows
     const black = silhouette(hard, INK), white = silhouette(hard, PAPER), at = (c, x, y) => g.drawImage(c, -box / 2 + x, -box + drop + y - w * .4, box, box);
     const ring = (c, r, wob) => { for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, q = r * (1 + wob * noise(i * .7, seed)); at(c, Math.cos(a) * q, Math.sin(a) * q); } };
     ring(black, w * 1.5, .45); ring(white, w * .55, 0); at(white, 0, 0);
-    if (lit) at(small, 0, 0); else at(print(small, Math.max(3, Math.round(3.4 * dpr))), w * .3, w * .22);
+    if (lit) at(small, 0, 0); else at(reach ? photo(small, Math.max(2.6, 2.6 * dpr)) : print(small, Math.max(3, Math.round(3.4 * dpr))), w * .3, w * .22);
     return done(s);
   }
 
@@ -93,7 +104,7 @@
 
   /** The two prints of an item: as it stands there, and as it looks when you point at it. */
   function make(item, size, dpr) {
-    const seed = Desk.hash(item.name), one = (lit) => item.kind === 'bin' ? hydrant(size, dpr, lit) : item.kind === 'folder' ? kennel(size, dpr, lit, seed) : item.kind === 'file' ? page(item.icon, size, dpr, lit, seed, /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|svg)$/i.test(item.path)) : appliance(item.icon, size, dpr, lit, seed);
+    const seed = Desk.hash(item.name), one = (lit) => item.look?.pic ? appliance(item.look.pic, size, dpr, lit, seed, item.look.reach) : item.look?.toy ? Toys.draw(item.look.toy, item, size, dpr, lit) : item.kind === 'bin' ? hydrant(size, dpr, lit) : item.kind === 'folder' ? kennel(size, dpr, lit, seed) : item.kind === 'file' ? page(item.icon, size, dpr, lit, seed, /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|svg)$/i.test(item.path)) : appliance(item.icon, size, dpr, lit, seed);
     let lit = null; const thing = one(false); return Object.assign(thing, { get lit() { return (lit ||= one(true)).c; }, dull() { lit = null; } });
   }
 
@@ -107,5 +118,5 @@
     g.fillStyle = PAPER; g.beginPath(); g.arc((hx + .15 * f) * k, -2.75 * k, k * .34, 0, 7); g.fill(); g.fillStyle = INK; g.beginPath(); g.arc((hx + .25 * f) * k, -2.72 * k, k * .17, 0, 7); g.fill(); g.restore();
   }
 
-  window.Things = { make, bird };
+  window.Things = { make, bird, sheet, done, print };
 })();

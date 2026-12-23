@@ -164,7 +164,7 @@
   // ---------------------------------------------------------------- the head, facing right, in units of k; (0,0) is the skull
   const SKULL = [[-5.1, -2.2], [-3.4, -2.6], [-1.2, -3.35], [.9, -3.3], [2.7, -2.45], [4.2, -1.5], [6.4, -1.12], [9, -.82], [10.8, -.72], [11.9, -.1], [12, .95], [11.2, 1.7], [9.4, 2.0], [7.2, 2.2], [5.4, 2.6], [3.6, 3.4], [1.2, 3.5], [-1.6, 3.15], [-5.1, 2.95]];
   /** `h`: lid 0 (wide awake) to 1 (asleep), look [x,y] -1..1, brow, ear 0..1 (lifted), squint, open (mouth), nod. */
-  function head(g, x, y, k, way, h, { boil = 0, collar = true } = {}) {
+  function head(g, x, y, k, way, h, { boil = 0, collar = true, hat = null } = {}) {
     const big = k > 26, ink = Math.max(2.2, k * (big ? .31 : .42)), P = (pts, closed = true) => curve(pts.map(([a, b]) => [a * k, b * k]), closed, big ? 12 : 5), slip = [k * .16, k * .1];
     g.save(); g.translate(x, y); g.scale(way, 1); g.rotate(h.nod * .12);
     const ear = (dx, dy, color, seed) => { g.save(); g.translate(dx * k, dy * k); g.rotate(h.ear * .8); const e = P([[-1.5, -.3], [-.2, -.75], [1.1, -.1], [1.75, 2.4], [1.95, 5.2], [1.1, 7.3], [-.5, 7.7], [-1.9, 6.4], [-2.2, 3.6], [-2.1, 1.3]]); shape(g, e, { fill: color, line: ink, seed, slip }); if (big) { g.save(); g.beginPath(); trace(g, e); g.clip(); g.fillStyle = dots(g, INK, .34, 13); g.fillRect(-2.4 * k, 4.6 * k, 5 * k, 4 * k); g.fillStyle = dots(g, INK, .55, 13); g.fillRect(-2.4 * k, 6.3 * k, 5 * k, 2 * k); g.restore(); for (const [a, b] of [[-.9, 2.2], [.2, 3.6], [-.4, 5.1]]) brush(g, P([[a, b], [a + .12, b + .6], [a, b + 1.1]], false), { width: ink * .4, seed, taper: 1 }); } g.restore(); };
@@ -199,6 +199,12 @@
       const c = P([[-5.75, -2.5], [-4.3, -2.75], [-4.0, .2], [-4.3, 3.45], [-5.75, 3.3], [-5.45, .2]]); shape(g, c, { fill: RED, line: ink, seed: 60, slip, bare: false });
       for (const v of [-1.6, 0, 1.6]) { g.fillStyle = PAPER; g.beginPath(); g.arc(-4.8 * k, v * k, k * .2, 0, 7); g.fill(); }
       if (!big) shape(g, P(oval(-4.9, 4.1, 1, .85, 0, 10)), { fill: '#ffd84a', line: ink * .8, seed: 61, slip: [slip[0] * .5, slip[1] * .5] });
+    }
+    if (hat) {
+      const o = { line: ink * .9, slip, bare: false };
+      if (hat === 'rain') { shape(g, P([[-3.5, -2.5], [-3.1, -4.6], [-1.4, -5.7], [.6, -5], [1.4, -3.3]]), { ...o, fill: '#ffd84a', seed: 71 }); shape(g, P([[-5.4, -1.5], [-3.6, -2.9], [-1, -3.6], [1.4, -3.6], [2.9, -2.9], [1.6, -2.7], [-1, -2.6], [-3.4, -1.8]]), { ...o, fill: '#ffd84a', seed: 72 }); g.fillStyle = dots(g, '#ff8a1f', .5, 11); g.beginPath(); trace(g, P([[-3.2, -3], [-3, -4.2], [-2.2, -5], [-2, -3.6]])); g.fill(); }
+      if (hat === 'wool') { shape(g, P([[-3.5, -2.3], [-3.3, -4.5], [-1.4, -5.8], [.7, -5], [1.6, -3.2], [-1, -3.1]]), { ...o, fill: BLUE, seed: 73 }); for (const [a, b] of [[-2.3, -3.4], [-1.1, -3.8], [.1, -3.8]]) brush(g, P([[a, b], [a + .15, b - 1.5]], false), { width: ink * .45, seed: 5 }); shape(g, P([[-3.9, -1.9], [-3.8, -2.9], [-1, -3.8], [1.7, -3.7], [2, -2.9], [-1, -2.9]]), { ...o, fill: PAPER, seed: 74 }); shape(g, P(oval(-1.6, -6.1, .95, .85, 0, 10)), { ...o, fill: PAPER, seed: 75 }); }
+      if (hat === 'hankie') { shape(g, P([[-3, -2.4], [-2.6, -3.9], [-1, -4.4], [.7, -4.1], [1.5, -3.1], [-.8, -2.9]]), { ...o, fill: WHITE, seed: 76 }); g.fillStyle = dots(g, RED, .4, 15); g.beginPath(); trace(g, P([[-2.7, -2.7], [-2.4, -3.7], [-1, -4.2], [.6, -3.9], [1.2, -3.2], [-.8, -3]])); g.fill(); for (const [a, b] of [[-3.3, -2.5], [1.8, -3.2]]) shape(g, P(oval(a, b, .5, .36, .5, 8)), { ...o, fill: WHITE, seed: 77 }); }
     }
     ear(-1.4, -2.55, EAR, 24 + boil);
     g.restore();
