@@ -141,19 +141,29 @@
       const rest = Dog.pose(); load.forEach((h) => { const b = Dog.back(d, rest, h.slot.s - d.tail), w = d.icon * 1.12; Object.assign(h.spot.style, { left: `${b.x - w / 2}px`, top: `${b.y - d.icon * 1.04}px`, width: `${w}px`, height: `${d.icon * 1.04 + d.T * .55}px` }); }); live();
     }
     function build() {
-      stage.measure(); const old = new Map(load.map((h) => [h.item.id, h])), at = new Map(order.map((id, i) => [id, i])); const list = items.slice().sort((a, b) => (at.get(a.id) ?? 1e6) - (at.get(b.id) ?? 1e6));
+      stage.measure(); const old = new Map(load.map((h) => [h.item.id, h])), at = new Map(order.map((id, i) => [id, i])); const list = items.filter((i) => !off.has(i.id)).sort((a, b) => (at.get(a.id) ?? 1e6) - (at.get(b.id) ?? 1e6));
       d = Dog.layout(Math.max(1, list.length), stage.W, stage.H, way, !dual); d.cap = clamp(d.T * .155, 8.2, 15); d.icon = Math.round(d.icon); fur++; coat = Dog.coat(d, stage.dpr); boots = Dog.boots(d, stage.dpr);
       load = list.map((item) => {
         let h = old.get(item.id); if (h && h.icon === item.icon && h.made === d.icon * stage.dpr) { h.item = item; return h; }
         const fresh = !h; h ||= { ox: 0, oy: 0, up: 0, vy: 0, squash: 0, vs: 0, sway: 0, vw: 0, lit: 0, want: 0, hide: 0, away: 0, size: 1, shown: false, wait: 0 }; const seed = Desk.hash(item.name); Object.assign(h, { item, icon: item.icon, seed, tilt: ((seed >> 3) % 9 - 4) * .009, made: d.icon * stage.dpr, slot: null }); const size = d.icon, dpr = stage.dpr; let made = null; Object.defineProperty(h, 'thing', { configurable: true, get: () => (made ||= Things.make(item, size, dpr)) }); // printed when first needed
-        if (fresh) { h.isNew = true; h.spot = Desk.hotspot(item, { enter: () => { if (!drag && !query) { h.want = 1; if (h.bird) h.bird.look = 1; live(); } }, leave: () => { if (!drag && !query) { h.want = 0; if (h.bird) h.bird.look = 0; live(); } }, open: () => open(h) }); h.spot.removeAttribute('title'); h.spot.addEventListener('pointerdown', (e) => take(e, h)); h.spot.addEventListener('click', (e) => { if (h.dragged) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); }
+        if (fresh) { h.isNew = true; h.spot = Desk.hotspot(item, { enter: () => { if (!drag && !query) { h.want = 1; if (h.bird) h.bird.look = 1; live(); } }, leave: () => { if (!drag && !query) { h.want = 0; if (h.bird) h.bird.look = 0; live(); } }, open: () => open(h), menu: [['Take it off the dog', () => unload(h)]] }); h.spot.removeAttribute('title'); h.spot.addEventListener('pointerdown', (e) => take(e, h)); h.spot.addEventListener('click', (e) => { if (h.dragged) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); }
         return h;
       });
       for (const h of old.values()) if (!load.includes(h)) h.spot.remove(); load.forEach((h) => { h.slot = null; spots.append(h.spot); }); place(); settle();
-      load.filter((h) => h.isNew).forEach((h, i) => { h.isNew = false; if (ready) fall(h, i * .08); });
+      load.filter((h) => h.isNew).forEach((h, i) => { h.isNew = false; if (ready) fall(h, i * .08); }); if (dual && ready) body();
     }
+    // ---------------------------------------------------------------- what it needn't carry
+    const body = () => stage.say('body', { T: d.T, up: stage.H - d.at(d.neck - d.T).y, here: ready });
+    const keepOff = () => Desk.store.set('off', [...off]);
+    /** Only off the dog: the file stays where it is, and the dog's own menu puts it back. */
+    async function unload(h) {
+      h.want = 0; h.away = 1; live(); if (h.bird) scare(h); await wait(420); off.add(h.item.id); keepOff(); build(); wag(1.2); redraw();
+      const text = ['Lighter already.', 'I was not going to say anything.', 'My back thanks you.', `${h.item.name}. We had an understanding.`][h.seed % 4]; if (dual) stage.say('off', { id: h.item.id, text }); else tell(text);
+    }
+    function putBack(...ids) { ids.forEach((id) => off.delete(id)); keepOff(); build(); redraw(); }
+    function shed(x, y) { const away = items.filter((i) => off.has(i.id)); Desk.openMenu(x, y, [...(away.length > 1 ? [['All of it', () => putBack(...away.map((i) => i.id))]] : []), ...away.map((i) => [i.name, () => putBack(i.id)])]); }
     function fall(h, delay) { const y = stand(h).y; h.shown = false; h.wait = delay; h.up = y + d.icon * .3; h.vy = -900; live(); }
-    let order = await Desk.store.get('order', []);
+    let order = await Desk.store.get('order', []); const off = new Set(await Desk.store.get('off', []));
     async function dates() { if (!Desk.bridge) { items.forEach((i) => { const n = Desk.hash(i.name + 'q') % 100; written.set(i.id, Date.now() - (n < 84 ? n / 9 : n) * DAY); }); return; } try { for (const e of (await Desk.bridge.listDesktopItems()).items) written.set(e.fullPath, Date.parse(e.lastWriteTime) || Date.now()); } catch { /* then nothing is old */ } }
 
     // ---------------------------------------------------------------- it walks in, all of it, and is loaded up
@@ -174,7 +184,7 @@
     }
     function wake() { clearTimeout(idle); idle = setTimeout(doze, 3e5); if (!asleep) return; asleep = false; if (dual) stage.say('wake'); over(.5, (t) => { p.stand = 1 + Math.sin(t * Math.PI) * .25 - (1 - t) ** 2; if (!dual) p.head.lid = mix(1, .45, t); boil(); }).then(() => { p.stand = 1; load.forEach((h) => jump(h, 200)); redraw(); }); }
     stage.hear('awake', wake); stage.hear('happy', () => wag(1.6));
-    stage.hear('hello', () => { if (d) stage.say('body', { T: d.T, up: stage.H - d.at(d.neck - d.T).y, here: ready }); });
+    stage.hear('hello', () => { if (d) body(); });
     async function fidget() {
       await wait(16000 + Math.random() * 30000);
       if (ready && !document.hidden && !drag && !query) {
@@ -187,10 +197,10 @@
 
     addEventListener('contextmenu', (e) => { if (!ready) return; Desk.openMenu(e.clientX, e.clientY, [
       [named ? 'Hide the names' : 'Show the names', () => { named = !named; Desk.store.set('names', named); redraw(); }], [stage.sound ? 'Hush the dog' : 'Let the dog be heard', () => { stage.sound = !stage.sound; Desk.store.set('sound', stage.sound); stage.say('sound', { on: stage.sound }); stage.noise('boof'); }],
-      ['Put everything back in order', () => { order = []; Desk.store.set('order', []); build(); }], ...(Desk.bridge ? [['Settings of desktop.html', Desk.settings]] : [])]); });
+      ['Put everything back in order', () => { order = []; Desk.store.set('order', []); build(); }], ...(items.some((i) => off.has(i.id)) ? [[`Put something back on (${items.filter((i) => off.has(i.id)).length})`, () => shed(e.clientX, e.clientY)]] : []), ...(Desk.bridge ? [['Settings of desktop.html', Desk.settings]] : [])]); });
 
     // ---------------------------------------------------------------- begin
-    items = await reading; await dates(); if (!Desk.still) { p.off = -1e6; walking = p.walk = true; headAt = { x: 0, y: -999, turn: 0, way: 1 }; } build(); if (!Desk.still) load.forEach((h) => { h.shown = false; h.wait = 1e9; }); minute = Desk.now().getMinutes(); if (dual) stage.say('body', { T: d.T, up: stage.H - d.at(d.neck - d.T).y, here: false });
+    items = await reading; await dates(); if (!Desk.still) { p.off = -1e6; walking = p.walk = true; headAt = { x: 0, y: -999, turn: 0, way: 1 }; } build(); if (!Desk.still) load.forEach((h) => { h.shown = false; h.wait = 1e9; }); minute = Desk.now().getMinutes(); if (dual) body();
     if (!Desk.still) { await walkIn(); load.forEach((h, i) => fall(h, i / load.length * .7 + (h.seed % 10) / 40)); ready = true; await wait(700); wag(1.4); }
     else { load.forEach((h) => { h.shown = true; h.wait = 0; }); if (dual) stage.say('coming'); }
     ready = true; redraw(); wake(); fidget();

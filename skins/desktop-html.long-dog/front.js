@@ -110,7 +110,9 @@
     spots.addEventListener('contextmenu', (e) => e.stopPropagation());
     addEventListener('click', (e) => { if (e.target.closest?.('.spot, .menu')) return; const u = (e.clientX - x) * way / k, v = (e.clientY - y) / k; if (u > 10.4 && u < 13.2 && v > -1.7 && v < 1.4) sneeze(); });
     addEventListener('contextmenu', (e) => Desk.openMenu(e.clientX, e.clientY, [['Tickle its nose', sneeze], [stage.sound ? 'Hush the dog' : 'Let the dog be heard', () => { stage.sound = !stage.sound; Desk.store.set('sound', stage.sound); stage.say('sound', { on: stage.sound }); stage.noise('boof'); }], ...(Desk.bridge ? [['Settings of desktop.html', Desk.settings]] : [])]));
-    Desk.watch(async (list) => { items = list; const gone = tower.filter((t) => !items.some((i) => i.id === t.item.id)); if (gone.length) { gone.forEach((t) => t.spot?.remove()); tower = tower.filter((t) => !gone.includes(t)); stack(); place(); redraw(); } });
+    const drop = (gone) => { if (gone.length) { gone.forEach((t) => t.spot?.remove()); tower = tower.filter((t) => !gone.includes(t)); keep(); stack(); place(); redraw(); } };
+    Desk.watch(async (list) => { items = list; drop(tower.filter((t) => !items.some((i) => i.id === t.item.id))); });
+    stage.hear('off', ({ id, text }) => { drop(tower.filter((t) => t.item.id === id)); if (asleep) stir(); say(text); });
     Desk.everyMinute((now) => { clock = time(now); stage.ground = Ink.GROUNDS[Ink.hour(now)]; if (kept.day !== today()) { tower.forEach((t) => t.spot?.remove()); tower = []; keep(); } redraw(); });
     Desk.resized(() => { measure(); tower.forEach((t) => t.spot?.remove()); tower = tower.filter((t) => !t.free).map((t) => print(t.item)); stack(); place(); redraw(); });
     (async function blink() { for (;;) { await wait(7000 + Math.random() * 15000); if (asleep || busy || content > 0 || document.hidden) continue; if (Math.random() < .3) await over(.5, (t) => { f.ear = Math.sin(t * Math.PI) * .22; }); else { const l = f.lid; await over(.32, (t) => { f.lid = mix(l, 1, Math.sin(t * Math.PI)); }); f.lid = l; redraw(); } } })();
