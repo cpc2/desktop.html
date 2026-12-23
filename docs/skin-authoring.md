@@ -156,7 +156,9 @@ desktop-html skin scaffold my.skin --template vitrail
 desktop-html skin dev .\my.skin --watch
 ```
 
-Sampler, Vitrail and Counterweight share `desk.js`, which does the plumbing every launcher needs and leaves the looks to the skin: `Desk.readItems()` lists the Desktop with names and icons, `Desk.watch()` follows changes, `Desk.open()` opens an item, `Desk.role()` tells whether this window is the main monitor or another one, and `Desk.hotspot()` adds an accessible button over something drawn on a canvas. Opened in an ordinary browser, it supplies a made-up Desktop, so a skin can be designed and screenshotted without showing anyone's files. Try `index.html?at=21:30&count=20` or `?role=second`.
+Sampler, Vitrail, Counterweight and The Keeper share `desk.js`, which does the plumbing every launcher needs and leaves the looks to the skin: `Desk.readItems()` lists the Desktop with names and icons, `Desk.watch()` follows changes, `Desk.open()` opens an item, `Desk.role()` tells whether this window is the main monitor or another one, and `Desk.hotspot()` adds an accessible button over something drawn on a canvas. Opened in an ordinary browser, it supplies a made-up Desktop, so a skin can be designed and screenshotted without showing anyone's files. Try `index.html?at=21:30&count=20` or `?role=second`.
+
+The Keeper's hands, head and vessels are sculpted in Python as distance fields and baked into `hand.js` and `sculpture.js`; the scripts are in [`tools/keeper`](../tools/keeper) (`pip install numpy scipy scikit-image pillow`, then `python bake.py` and `python bake_solids.py`).
 
 They also show the habit that matters most on a desktop: draw while something moves, then stop. A `requestAnimationFrame` loop that never ends keeps the processor busy all day.
 

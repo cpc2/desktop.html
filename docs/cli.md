@@ -34,7 +34,7 @@ desktop-html skin install .\dist\my.skin-0.1.0.zip --force --json
 
 Implemented behavior:
 
-- `skin scaffold`: starts a skin from the `blank` template, a copy of a bundled skin (`sampler`, `vitrail`, `counterweight`, `cut-and-paste`) or `rabbits`, with an `AGENTS.md` for coding agents and a `desktop.d.ts` with types for the whole bridge.
+- `skin scaffold`: starts a skin from the `blank` template, a copy of a bundled skin (`sampler`, `vitrail`, `counterweight`, `keeper`, `cut-and-paste`) or `rabbits`, with an `AGENTS.md` for coding agents and a `desktop.d.ts` with types for the whole bridge.
 - `skin validate --strict`: checks missing referenced assets, obvious local JavaScript syntax errors, and warns on private absolute paths or remote assets.
 - `skin dev`: validates, installs, activates, and reloads a skin folder. With `--watch`, it repeats on file changes until Ctrl+C. The version that was installed before is backed up once, when the command starts.
 - `skin pack`: validates and zips a skin into `<id>-<version>.zip` (`--out` accepts a folder or a `.zip` path; `--force` overwrites).

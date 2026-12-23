@@ -38,7 +38,7 @@ public sealed class BundledSkinsTests : IDisposable
     public void DeskHelper_IsTheSameInEverySkin()
     {
         var copies = Directory.GetFiles(Repository.Skins, "desk.js", SearchOption.AllDirectories).Select(File.ReadAllText).ToArray();
-        Assert.Equal(3, copies.Length);
+        Assert.Equal(4, copies.Length);
         Assert.Single(copies.Distinct());
     }
 

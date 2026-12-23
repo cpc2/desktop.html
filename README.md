@@ -11,7 +11,7 @@ What it does:
 - A small native host (C# compiled ahead of time, no .NET runtime needed) with WebView2 windows sized to monitor work areas, with single-monitor, per-monitor, and spanning modes.
 - Conservative desktop placement service with no-taskbar/no-Alt-Tab Stage A placement, WorkerW/Progman opt-in experiment, fallback, diagnostics, and shell-change reapply.
 - AppData config under `%AppData%/desktop-html/config.json`.
-- Four [bundled skins](#skins), installed under `%AppData%/desktop-html/skins`, yours to change.
+- Five [bundled skins](#skins), installed under `%AppData%/desktop-html/skins`, yours to change.
 - Promise-based `window.desktop` bridge bootstrap.
 - Initial bridge methods: `getRuntimeInfo`, `getVersion`, `getCapabilities`, `getConfig`, `setConfigPatch`, monitor geometry APIs, `log`, path/url open helpers, `shellExecute`, `run`, `runCommandLine`, `runPowerShell`, file helpers, storage helpers, clipboard helpers, diagnostics helpers, and host commands such as `reloadSkin` and `exit`.
 - Skins stop drawing while other windows cover them, and an optional frame-rate limit.
@@ -27,8 +27,9 @@ What it does:
 | --- | --- |
 | ![Sampler](docs/site-assets/screenshots/1.jpg) **Sampler**, the default: your Desktop worked in cross-stitch on linen. The clock is unpicked and stitched again every minute, and the house keeps the seasons. | ![Vitrail](docs/site-assets/screenshots/2.jpg) **Vitrail**: a stained-glass window lit by WebGL. The sun is a clock, the glass changes colour through the day, and the pointer is a lamp behind it. |
 | ![Counterweight](docs/site-assets/screenshots/3.jpg) **Counterweight**: an exhibition of mobiles in painted sheet metal. They hang, turn and settle by their own physics; move the pointer to stir the air. | ![Cut & Paste](docs/site-assets/screenshots/4.jpg) **Cut & Paste**: a collage of magazine cuttings with a clipping editor, and a newsroom on the second monitor. |
+| ![The Keeper](docs/site-assets/screenshots/5.jpg) **The Keeper**: a figure engraved in white lines on black holds out every item in one of its hands. The halo is the clock, type and the hands that don't match close into fists, and a hand you never open turns to stone. | ![The Keeper on the second monitor](docs/site-assets/screenshots/6.jpg) On a second monitor its head prints the day: for everything you open, a slip with a saint, a prophecy and a barcode. |
 
-They read your real Desktop, show something else on a second monitor, and stop drawing when nothing moves. The first three work offline; Cut & Paste fetches fonts, headlines, weather and pictures. Pick one in the settings window or with `desktop-html skin activate desktop-html.vitrail`, or start your own from one with `skin scaffold my.skin --template vitrail`.
+They read your real Desktop, show something else on a second monitor, and stop drawing when nothing moves. All but Cut & Paste work offline; that one fetches fonts, headlines, weather and pictures. Pick one in the settings window or with `desktop-html skin activate desktop-html.vitrail`, or start your own from one with `skin scaffold my.skin --template vitrail`.
 
 An app update also updates bundled skins you haven't touched. Edited ones are left alone, and deleted ones stay deleted.
 

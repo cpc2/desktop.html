@@ -1119,7 +1119,7 @@ desktop-html commands:
   desktop-html skin list [--json]
   desktop-html skin validate <folder> [--json]
   desktop-html skin validate <folder> --strict [--json]
-  desktop-html skin scaffold <skin-id> [--template blank|sampler|vitrail|counterweight|cut-and-paste|rabbits] [--out folder] [--force] [--json]
+  desktop-html skin scaffold <skin-id> [--template blank|sampler|vitrail|counterweight|keeper|cut-and-paste|rabbits] [--out folder] [--force] [--json]
   desktop-html skin dev <folder> [--entry index.html] [--watch] [--no-strict] [--json]
   desktop-html skin pack <folder> [--out file.zip|folder] [--force] [--strict] [--json]
   desktop-html skin install <folder|package.zip> [--force] [--json]

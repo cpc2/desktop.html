@@ -10,6 +10,7 @@ public sealed class SkinScaffoldServiceTests
     [InlineData("sampler")]
     [InlineData("vitrail")]
     [InlineData("counterweight")]
+    [InlineData("keeper")]
     [InlineData("cut-and-paste")]
     [InlineData("rabbits")]
     public async Task ScaffoldAsync_CreatesValidSkin(string template)

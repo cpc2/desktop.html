@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-html.keeper",
+  "name": "The Keeper",
+  "version": "1.0.0",
+  "author": "desktop.html",
+  "description": "A figure engraved in white lines on black, holding every item of your Desktop out to you in one of its hands. Its halo is the clock. Hands you never open slowly turn to stone. For everything you open it prints a slip with a saint, a prophecy and a barcode; on a second monitor its head keeps the whole day's paper.",
+  "entry": "index.html",
+  "entries": { "main": "index.html" },
+  "minimumDesktopHtmlVersion": "0.1.0",
+  "permissions": { "fullTrust": true, "network": false, "rawExecution": true }
+}
