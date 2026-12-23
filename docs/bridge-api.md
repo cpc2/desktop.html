@@ -34,7 +34,7 @@ These are available because settings is also HTML. Normal skins can call them, b
 - `desktop.getInstalledSkins()`
 - `desktop.getInstalledSkinDetails()`
 - `desktop.installSkinFromFolder(path, { overwrite })`
-- `desktop.activateSkin(skinId, entry)`
+- `desktop.activateSkin(skinId, entry)` — in per-monitor mode the skin goes on every monitor; otherwise selects single-monitor mode
 - `desktop.assignMonitorSkin(monitorId, skinId, entry)`
 - `desktop.clearMonitorSkin(monitorId)`
 - `desktop.configureSpanning(skinId, { entry, monitors })`

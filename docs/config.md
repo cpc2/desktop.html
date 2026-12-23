@@ -62,8 +62,8 @@ Set the environment variable `DESKTOP_HTML_HOME` to use another folder than `%Ap
 ## Notes for Agents
 
 - Prefer skin CLI commands over directly editing config.
-- Use `skin activate` for single-monitor mode.
-- Use `monitor assign` for per-monitor mode.
+- Use `skin activate` to switch skins. In per-monitor mode it puts the skin on every monitor and stays in that mode; otherwise it selects single-monitor mode.
+- Use `monitor assign` for per-monitor mode, or to give one monitor a different skin.
 - Use `monitor span` for spanning mode.
 - Use `config set app.safeMode false --json` to leave safe mode from CLI.
 - `config patch`, `config set`, safe-mode toggles, startup toggles, and monitor assignment changes automatically create config backups when an existing config file is present.

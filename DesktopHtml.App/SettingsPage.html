@@ -1274,7 +1274,11 @@
         return;
       }
 
-      const activeId = state.config.skins.activeSkinId;
+      // With a skin per display, one counts as active only when every display shows it; activating puts it on all of them.
+      const { activeMode, activeSkinId, perMonitor } = state.config.skins;
+      const mixed = activeMode === "per-monitor"
+        && Object.values(perMonitor || {}).some(a => a.skinId && a.skinId !== activeSkinId);
+      const activeId = mixed ? null : activeSkinId;
       const sorted = [...state.skins].sort((a, b) =>
         (b.id === activeId) - (a.id === activeId) || a.name.localeCompare(b.name));
 

@@ -201,6 +201,10 @@ public sealed class SkinStore
         return new ResolvedSkin(validation.Manifest, directory, entry, entryFile);
     }
 
+    /// <summary>
+    /// Shows a skin on the desktop. In per-monitor mode that means on every monitor: leaving the mode would
+    /// blank all but the primary one.
+    /// </summary>
     public async Task ActivateAsync(
         DesktopHtmlConfig config,
         string skinId,
@@ -208,9 +212,24 @@ public sealed class SkinStore
         CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveAsync(skinId, entry, cancellationToken).ConfigureAwait(false);
-        config.Skins.ActiveMode = "single-monitor";
         config.Skins.ActiveSkinId = resolved.Manifest.Id;
         config.Skins.Entry = resolved.Entry;
+
+        if (!string.Equals(config.Skins.ActiveMode, "per-monitor", StringComparison.OrdinalIgnoreCase))
+        {
+            config.Skins.ActiveMode = "single-monitor";
+            return;
+        }
+
+        // Monitors without an assignment of their own already show the active skin.
+        foreach (var monitorId in config.Skins.PerMonitor.Keys.ToArray())
+        {
+            config.Skins.PerMonitor[monitorId] = new MonitorSkinAssignment
+            {
+                SkinId = resolved.Manifest.Id,
+                Entry = resolved.Entry
+            };
+        }
     }
 
     public async Task AssignMonitorAsync(

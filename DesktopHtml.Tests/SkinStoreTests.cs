@@ -74,6 +74,26 @@ public sealed class SkinStoreTests
     }
 
     [Fact]
+    public async Task ActivateAsync_InPerMonitorMode_ShowsTheSkinOnEveryMonitor()
+    {
+        using var temp = TempDirectory.Create();
+        var paths = CreatePaths(Path.Combine(temp.Path, "appdata"));
+        var store = new SkinStore(paths);
+        await store.InstallAsync(CreateSkin(temp.Path, "example.old", "Old Skin"), overwrite: false);
+        await store.InstallAsync(CreateSkin(temp.Path, "example.new", "New Skin"), overwrite: false);
+        var config = ConfigService.CreateDefault();
+        await store.AssignMonitorAsync(config, @"\\.\DISPLAY1", "example.old", "index.html");
+
+        await store.ActivateAsync(config, "example.new", "index.html");
+
+        Assert.Equal("per-monitor", config.Skins.ActiveMode);
+        Assert.Equal("example.new", config.Skins.ActiveSkinId);
+        // One monitor with an assignment of its own, and one without.
+        Assert.Equal("example.new", (await store.ResolveForMonitorAsync(config, @"\\.\DISPLAY1")).Manifest.Id);
+        Assert.Equal("example.new", (await store.ResolveForMonitorAsync(config, @"\\.\DISPLAY2")).Manifest.Id);
+    }
+
+    [Fact]
     public async Task AssignMonitorAsync_ResolvesAssignedMonitorSkin()
     {
         using var temp = TempDirectory.Create();
