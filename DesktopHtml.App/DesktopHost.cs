@@ -24,6 +24,7 @@ internal sealed class DesktopHost : IDesktopHostActions
     private static readonly TimeSpan RecoveryInterval = TimeSpan.FromSeconds(2);
     // Windows lowers its desktop up to a few dozen milliseconds after the focus has moved on.
     private static readonly TimeSpan RevealCheckInterval = TimeSpan.FromMilliseconds(15);
+    private const string SpanMonitorId = "span";
     private const int RevealChecksPerFocusChange = 40;
     private static readonly TimeSpan DisplaySettleTime = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan TrimInterval = TimeSpan.FromSeconds(30);
@@ -39,6 +40,7 @@ internal sealed class DesktopHost : IDesktopHostActions
     private readonly DesktopRevealService _reveal = new();
     private readonly MonitorService _monitorService = new();
     private readonly List<SkinWindow> _windows = new();
+    private readonly SemaphoreSlim _previewGate = new(1, 1);
     private readonly UiTimer _recoveryTimer;
     private readonly UiTimer _pauseTimer;
     private readonly UiTimer _revealTimer;
@@ -249,6 +251,11 @@ internal sealed class DesktopHost : IDesktopHostActions
             _ = window.OpenAsync();
         }
 
+        if (change == MonitorLayoutChange.Changed)
+        {
+            _settingsWindow?.NotifyMonitorsChanged(monitors);
+        }
+
         _appliedMonitors = monitors;
         _visibility.Refresh();
         UpdateRendering();
@@ -277,6 +284,7 @@ internal sealed class DesktopHost : IDesktopHostActions
         if (monitors.Count > 0 && IsMode("per-monitor"))
         {
             return monitors
+                .Where(monitor => !_config.Skins.PerMonitor.TryGetValue(monitor.Id, out var assignment) || !assignment.IsNothing)
                 .Select(monitor => new WindowSpec(ResolveOrFallBack(() => store.ResolveForMonitorAsync(_config, monitor.Id)), monitor))
                 .ToList();
         }
@@ -297,6 +305,11 @@ internal sealed class DesktopHost : IDesktopHostActions
             {
                 return resolve().GetAwaiter().GetResult();
             }
+            // On the very first start the bundled skins are not copied yet and run from the program's folder.
+            catch (Exception) when (!Directory.EnumerateDirectories(_paths.SkinsDirectory).Any())
+            {
+                return new BundledSkins(_paths).ResolveFallbackAsync().GetAwaiter().GetResult();
+            }
             catch (Exception ex)
             {
                 _ = _log.ErrorAsync("skins", "The assigned skin could not be loaded; showing the default skin instead.", Json.Obj(("error", ex.Message)));
@@ -307,8 +320,8 @@ internal sealed class DesktopHost : IDesktopHostActions
     }
 
     private static MonitorSnapshot CreateSpanMonitor(IReadOnlyList<MonitorSnapshot> monitors) => new(
-        "span",
-        "span",
+        SpanMonitorId,
+        SpanMonitorId,
         MonitorService.GetVirtualBounds(monitors),
         MonitorService.GetVirtualBounds(monitors, useWorkArea: true),
         monitors.Any(monitor => monitor.IsPrimary),
@@ -693,6 +706,44 @@ internal sealed class DesktopHost : IDesktopHostActions
             "desktop.html",
             0x10)) { IsBackground = true }.Start();
     }
+
+    public Task TakePreviewsAsync(string? skinId) => UiThread.InvokeAsync(async () =>
+    {
+        var store = new SkinPreviewStore(_paths);
+        var showing = _windows
+            .Where(window => skinId is null || string.Equals(window.Skin.Manifest.Id, skinId, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        foreach (var window in showing)
+        {
+            var monitor = window.Monitor;
+            var picture = await window.PhotographAsync();
+            await store.SaveAsync(
+                window.Skin.Manifest.Id,
+                SkinPreviewStore.ScreenName(monitor?.Id, monitor is null || (monitor.IsPrimary && monitor.Id != SpanMonitorId)),
+                picture.Large,
+                picture.Small);
+        }
+
+        if (skinId is null || showing.Length > 0)
+        {
+            return;
+        }
+
+        // One at a time: each is a whole running skin.
+        await _previewGate.WaitAsync();
+        try
+        {
+            var skin = await new SkinStore(_paths).ResolveAsync(skinId, null);
+            var monitors = _monitorService.GetMonitors();
+            var monitor = monitors.FirstOrDefault(candidate => candidate.IsPrimary) ?? monitors[0];
+            var picture = await PreviewWindow.PhotographAsync(_services, skin, monitor, MonitorService.GetVirtualBounds(monitors));
+            await store.SaveAsync(skin.Manifest.Id, SkinPreviewStore.PrimaryScreen, picture.Large, picture.Small);
+        }
+        finally
+        {
+            _previewGate.Release();
+        }
+    }).Unwrap();
 
     // ---- Developer tools ----------------------------------------------------
 

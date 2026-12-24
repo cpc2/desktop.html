@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using DesktopHtml.App.Native;
 using DesktopHtml.App.WebView;
 using DesktopHtml.Core.Serialization;
@@ -70,7 +71,7 @@ internal abstract class WebViewWindow(AppServices services) : NativeWindow
             messenger.NavigationStarting += bridge.ResetPageState;
             messenger.Ready += OnPageReady;
             bridge.OnPostMessage += message => UiThread.Post(() => PostToPage(messenger, message));
-            view.MessageReceived += message => _ = HandleMessageAsync(bridge, messenger, message);
+            view.MessageReceived += (message, files) => _ = HandleMessageAsync(bridge, messenger, message, files);
             view.ProcessFailed += OnProcessFailed;
             view.AddStartupScript(DesktopBridgeBootstrap.Script);
             await NavigateAsync(view);
@@ -96,6 +97,31 @@ internal abstract class WebViewWindow(AppServices services) : NativeWindow
         if (_messenger is { } messenger)
         {
             PostToPage(messenger, messageJson);
+        }
+    }
+
+    /// <summary>Photographs the page, once to look at closely and once as a thumbnail.</summary>
+    public async Task<SkinPicture> TakePictureAsync()
+    {
+        const int width = 1600, smallWidth = 640;
+        var view = View ?? throw new InvalidOperationException("The page is not loaded yet.");
+        using var metrics = JsonDocument.Parse(await view.CallDevToolsAsync("Page.getLayoutMetrics", "{}"));
+        var css = metrics.RootElement.GetProperty("cssVisualViewport");
+        var device = metrics.RootElement.GetProperty("visualViewport");
+        var (cssWidth, cssHeight) = (css.GetProperty("clientWidth").GetDouble(), css.GetProperty("clientHeight").GetDouble());
+        // The result is as large as the clip in device pixels, times the scale.
+        var pixelWidth = Math.Max(device.GetProperty("clientWidth").GetDouble(), cssWidth);
+        return new SkinPicture(await CaptureAsync(width), await CaptureAsync(smallWidth));
+
+        async Task<byte[]> CaptureAsync(int targetWidth)
+        {
+            var scale = Math.Min(1, targetWidth / pixelWidth);
+            var parameters = Json.Obj(
+                ("format", "jpeg"),
+                ("quality", 84),
+                ("clip", Json.Obj(("x", 0), ("y", 0), ("width", cssWidth), ("height", cssHeight), ("scale", scale))));
+            using var response = JsonDocument.Parse(await view.CallDevToolsAsync("Page.captureScreenshot", parameters.ToJsonString()));
+            return response.RootElement.GetProperty("data").GetBytesFromBase64();
         }
     }
 
@@ -137,7 +163,8 @@ internal abstract class WebViewWindow(AppServices services) : NativeWindow
         View = null;
     }
 
-    private async Task HandleMessageAsync(DesktopBridgeDispatcher bridge, WebViewMessenger messenger, string message)
+    private async Task HandleMessageAsync(
+        DesktopBridgeDispatcher bridge, WebViewMessenger messenger, string message, IReadOnlyList<string> files)
     {
         if (messenger.TryHandleHello(message))
         {
@@ -150,7 +177,7 @@ internal abstract class WebViewWindow(AppServices services) : NativeWindow
             return;
         }
 
-        var response = await bridge.DispatchAsync(message).ConfigureAwait(false);
+        var response = await bridge.DispatchAsync(message, files).ConfigureAwait(false);
         UiThread.Post(() => PostToPage(messenger, response));
     }
 
@@ -220,3 +247,6 @@ internal abstract class WebViewWindow(AppServices services) : NativeWindow
         }
     }
 }
+
+/// <summary>Two JPEG files of the same page.</summary>
+internal sealed record SkinPicture(byte[] Large, byte[] Small);

@@ -50,8 +50,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Remove="SettingsPage.html" />
-    <EmbeddedResource Include="SettingsPage.html" />
+    <None Remove="Settings\*" />
+    <EmbeddedResource Include="Settings\*" LogicalName="Settings/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!--

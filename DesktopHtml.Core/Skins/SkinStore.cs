@@ -135,7 +135,8 @@ public sealed class SkinStore
         CancellationToken cancellationToken = default)
     {
         if (config.Skins.PerMonitor.TryGetValue(monitorId, out var assignment)
-            && !string.IsNullOrWhiteSpace(assignment.SkinId))
+            && !string.IsNullOrWhiteSpace(assignment.SkinId)
+            && !assignment.IsNothing)
         {
             return await ResolveAsync(assignment.SkinId, assignment.Entry, cancellationToken)
                 .ConfigureAwait(false);
@@ -202,8 +203,8 @@ public sealed class SkinStore
     }
 
     /// <summary>
-    /// Shows a skin on the desktop. In per-monitor mode that means on every monitor: leaving the mode would
-    /// blank all but the primary one.
+    /// Shows a skin on the desktop. In per-monitor mode that means on every monitor that shows one: leaving the
+    /// mode would blank all but the primary one.
     /// </summary>
     public async Task ActivateAsync(
         DesktopHtmlConfig config,
@@ -222,8 +223,14 @@ public sealed class SkinStore
         }
 
         // Monitors without an assignment of their own already show the active skin.
-        foreach (var monitorId in config.Skins.PerMonitor.Keys.ToArray())
+        var allEmpty = config.Skins.PerMonitor.Values.All(assignment => assignment.IsNothing);
+        foreach (var (monitorId, assignment) in config.Skins.PerMonitor.ToArray())
         {
+            if (assignment.IsNothing && !allEmpty)
+            {
+                continue;
+            }
+
             config.Skins.PerMonitor[monitorId] = new MonitorSkinAssignment
             {
                 SkinId = resolved.Manifest.Id,
@@ -239,13 +246,52 @@ public sealed class SkinStore
         string? entry,
         CancellationToken cancellationToken = default)
     {
-        var resolved = await ResolveAsync(skinId, entry, cancellationToken).ConfigureAwait(false);
+        config.Skins.PerMonitor[monitorId] = await CreateAssignmentAsync(skinId, entry, cancellationToken).ConfigureAwait(false);
         config.Skins.ActiveMode = "per-monitor";
-        config.Skins.PerMonitor[monitorId] = new MonitorSkinAssignment
+    }
+
+    /// <summary>
+    /// Decides what every given monitor shows in one step. Monitors that are not mentioned, such as ones that are
+    /// unplugged, keep their assignment. The primary monitor's skin becomes the active one, which is what a monitor
+    /// that was never seen before will show.
+    /// </summary>
+    public async Task ArrangeAsync(
+        DesktopHtmlConfig config,
+        IReadOnlyDictionary<string, MonitorSkinAssignment> monitors,
+        string? primaryMonitorId,
+        CancellationToken cancellationToken = default)
+    {
+        var assignments = new Dictionary<string, MonitorSkinAssignment>();
+        foreach (var (monitorId, wanted) in monitors)
         {
-            SkinId = resolved.Manifest.Id,
-            Entry = resolved.Entry
-        };
+            assignments[monitorId] = await CreateAssignmentAsync(
+                wanted.SkinId ?? MonitorSkinAssignment.Nothing, wanted.Entry, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var (monitorId, assignment) in assignments)
+        {
+            config.Skins.PerMonitor[monitorId] = assignment;
+        }
+
+        config.Skins.ActiveMode = "per-monitor";
+        if (primaryMonitorId is not null
+            && config.Skins.PerMonitor.TryGetValue(primaryMonitorId, out var primary)
+            && !primary.IsNothing)
+        {
+            config.Skins.ActiveSkinId = primary.SkinId;
+            config.Skins.Entry = primary.Entry;
+        }
+    }
+
+    private async Task<MonitorSkinAssignment> CreateAssignmentAsync(string skinId, string? entry, CancellationToken cancellationToken)
+    {
+        if (string.Equals(skinId, MonitorSkinAssignment.Nothing, StringComparison.OrdinalIgnoreCase))
+        {
+            return new MonitorSkinAssignment { SkinId = MonitorSkinAssignment.Nothing };
+        }
+
+        var resolved = await ResolveAsync(skinId, entry, cancellationToken).ConfigureAwait(false);
+        return new MonitorSkinAssignment { SkinId = resolved.Manifest.Id, Entry = resolved.Entry };
     }
 
     public void ClearMonitorAssignment(DesktopHtmlConfig config, string monitorId)
@@ -285,6 +331,35 @@ public sealed class SkinStore
         config.Skins.ActiveMode = normalized;
     }
 
+    /// <summary>
+    /// Forgets choices that name a skin no screen shows: the last one stretched across screens, and the one a new
+    /// monitor would get. Returns whether anything changed.
+    /// </summary>
+    public bool ReleaseLeftovers(DesktopHtmlConfig config, string skinId, IEnumerable<string> connectedMonitorIds)
+    {
+        var skins = config.Skins;
+        var released = false;
+        if (skins.ActiveMode != "spanning" && string.Equals(skins.Spanning.SkinId, skinId, StringComparison.OrdinalIgnoreCase))
+        {
+            skins.Spanning.SkinId = null;
+            released = true;
+        }
+
+        // Monitors without an assignment show the active skin, so it only is a leftover if there are none.
+        if (skins.ActiveMode == "per-monitor"
+            && string.Equals(skins.ActiveSkinId, skinId, StringComparison.OrdinalIgnoreCase)
+            && connectedMonitorIds.All(skins.PerMonitor.ContainsKey)
+            && skins.PerMonitor.Values.FirstOrDefault(assignment => !assignment.IsNothing) is { SkinId: { } shown } other
+            && !string.Equals(shown, skinId, StringComparison.OrdinalIgnoreCase))
+        {
+            skins.ActiveSkinId = shown;
+            skins.Entry = other.Entry;
+            released = true;
+        }
+
+        return released;
+    }
+
     public void Delete(DesktopHtmlConfig config, string skinId, bool toRecycleBin = true, Action<string>? onWarning = null)
     {
         _paths.EnsureCreated();
@@ -311,6 +386,15 @@ public sealed class SkinStore
         }
 
         DeleteDirectory(targetDirectory, toRecycleBin);
+
+        try
+        {
+            new SkinPreviewStore(_paths).Delete(skinId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            onWarning?.Invoke($"Skin '{skinId}' was deleted, but its pictures could not be removed: {ex.Message}");
+        }
 
         var storageDirectory = Path.Combine(_paths.StorageDirectory, skinId);
         if (Directory.Exists(storageDirectory))

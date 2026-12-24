@@ -22,6 +22,13 @@ internal interface IDesktopHostActions
     Task<PlacementDiagnostics> GetPlacementDiagnosticsAsync();
     Task<PlacementReapplyResult> ReapplyPlacementAsync(string reason);
     Task ExitAsync();
+
+    /// <summary>
+    /// Photographs a skin for the settings window. Without an id, every skin on the desktop as it looks right now;
+    /// one that is not on the desktop runs unseen for a few seconds.
+    /// </summary>
+    Task TakePreviewsAsync(string? skinId);
+
     void ShowNotification(string title, string message);
     void ReportWebViewFailure(Exception exception);
 

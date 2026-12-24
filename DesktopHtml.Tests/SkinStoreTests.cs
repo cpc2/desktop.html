@@ -271,6 +271,85 @@ public sealed class SkinStoreTests
         Assert.Contains("assigned to spanning mode", ex.Message);
     }
 
+    [Fact]
+    public async Task ArrangeAsync_DecidesEveryScreenAtOnce_AndKeepsUnpluggedOnes()
+    {
+        using var temp = TempDirectory.Create();
+        var paths = CreatePaths(Path.Combine(temp.Path, "appdata"));
+        var store = new SkinStore(paths);
+        await store.InstallAsync(CreateSkin(temp.Path, "example.valid", "Example Skin"), overwrite: false);
+        var config = ConfigService.CreateDefault();
+        config.Skins.PerMonitor["unplugged"] = new MonitorSkinAssignment { SkinId = "some-other-skin" };
+
+        await store.ArrangeAsync(config, new Dictionary<string, MonitorSkinAssignment>
+        {
+            ["main"] = new() { SkinId = "example.valid" },
+            ["side"] = new() { SkinId = MonitorSkinAssignment.Nothing }
+        }, "main");
+
+        Assert.Equal("per-monitor", config.Skins.ActiveMode);
+        Assert.Equal("example.valid", config.Skins.ActiveSkinId);
+        Assert.Equal("index.html", config.Skins.PerMonitor["main"].Entry);
+        Assert.True(config.Skins.PerMonitor["side"].IsNothing);
+        Assert.Equal("some-other-skin", config.Skins.PerMonitor["unplugged"].SkinId);
+    }
+
+    [Fact]
+    public async Task ArrangeAsync_ChangesNothingWhenOneSkinIsMissing()
+    {
+        using var temp = TempDirectory.Create();
+        var store = new SkinStore(CreatePaths(Path.Combine(temp.Path, "appdata")));
+        await store.InstallAsync(CreateSkin(temp.Path, "example.valid", "Example Skin"), overwrite: false);
+        var config = ConfigService.CreateDefault();
+
+        await Assert.ThrowsAnyAsync<Exception>(() => store.ArrangeAsync(config, new Dictionary<string, MonitorSkinAssignment>
+        {
+            ["main"] = new() { SkinId = "example.valid" },
+            ["side"] = new() { SkinId = "example.missing" }
+        }, "main"));
+
+        Assert.Empty(config.Skins.PerMonitor);
+    }
+
+    [Fact]
+    public async Task ActivateAsync_LeavesEmptyScreensEmpty_UnlessAllAre()
+    {
+        using var temp = TempDirectory.Create();
+        var store = new SkinStore(CreatePaths(Path.Combine(temp.Path, "appdata")));
+        await store.InstallAsync(CreateSkin(temp.Path, "example.valid", "Example Skin"), overwrite: false);
+        var config = ConfigService.CreateDefault();
+        await store.AssignMonitorAsync(config, "main", "example.valid", null);
+        await store.AssignMonitorAsync(config, "side", MonitorSkinAssignment.Nothing, null);
+
+        await store.ActivateAsync(config, "example.valid", null);
+        Assert.True(config.Skins.PerMonitor["side"].IsNothing);
+
+        config.Skins.PerMonitor.Remove("main");
+        await store.ActivateAsync(config, "example.valid", null);
+        Assert.Equal("example.valid", config.Skins.PerMonitor["side"].SkinId);
+    }
+
+    [Fact]
+    public void ReleaseLeftovers_ForgetsChoicesNoScreenShows()
+    {
+        using var temp = TempDirectory.Create();
+        var store = new SkinStore(CreatePaths(temp.Path));
+        var config = ConfigService.CreateDefault();
+        config.Skins.ActiveMode = "per-monitor";
+        config.Skins.ActiveSkinId = "example.old";
+        config.Skins.Spanning.SkinId = "example.old";
+        config.Skins.PerMonitor["main"] = new MonitorSkinAssignment { SkinId = "example.shown", Entry = "index.html" };
+
+        // The second monitor has no assignment, so it still shows the active skin.
+        Assert.True(store.ReleaseLeftovers(config, "example.old", ["main", "side"]));
+        Assert.Null(config.Skins.Spanning.SkinId);
+        Assert.Equal("example.old", config.Skins.ActiveSkinId);
+
+        Assert.True(store.ReleaseLeftovers(config, "example.old", ["main"]));
+        Assert.Equal("example.shown", config.Skins.ActiveSkinId);
+        Assert.False(store.ReleaseLeftovers(config, "example.old", ["main"]));
+    }
+
     private static string CreateSkin(string root, string id, string name)
     {
         var skinRoot = Path.Combine(root, "source-skin");

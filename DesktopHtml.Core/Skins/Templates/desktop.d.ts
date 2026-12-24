@@ -183,17 +183,33 @@ interface DesktopBridge {
   activateSkin(skinId: string, entry?: string | null): Promise<any>;
   assignMonitorSkin(monitorId: string, skinId: string, entry?: string | null): Promise<any>;
   clearMonitorSkin(monitorId: string): Promise<any>;
+  /** Decides what several monitors show at once, by monitor id. "none" leaves a monitor to Windows' own desktop. */
+  arrangeMonitors(monitors: Record<string, { skinId: string; entry?: string | null }>): Promise<any>;
   configureSpanning(skinId: string, options?: { entry?: string; monitors?: string[] }): Promise<any>;
   setMonitorMode(mode: DesktopMonitorMode): Promise<any>;
   openSkinFolder(skinId: string): Promise<unknown>;
   deleteSkin(skinId: string): Promise<unknown>;
+  /** Makes an installed skin's files the start of a new one. */
+  copySkin(skinId: string, id: string, name?: string | null): Promise<any>;
+  createSkin(id: string, template?: string): Promise<any>;
+  clearSkinStorage(skinId: string): Promise<unknown>;
+  /** Photographs the skins on the desktop, or one other skin by running it out of sight for a few seconds. */
+  takeSkinPreviews(skinId?: string | null): Promise<unknown>;
+  /** Memory, processor, and frame rates, measured over 1 to 30 seconds. */
+  measurePerformance(seconds?: number): Promise<any>;
+  /** Asks the user for a folder or a file. Null when they cancel. */
+  pickPath(options?: { kind?: "folder" | "file"; title?: string; extension?: string }): Promise<string | null>;
+  /** The full paths of files dropped on the page from Explorer, which the page itself cannot see. */
+  getDroppedPaths(files: FileList | File[]): Promise<string[]>;
   getBackups(): Promise<any[]>;
   createBackup(options: { kind: "config" | "skin" | "storage"; skinId?: string; reason?: string }): Promise<any>;
   restoreBackup(id: string): Promise<any>;
+  /** Deletes all but the newest backups. */
+  pruneBackups(keep: number): Promise<any>;
   getStartupStatus(): Promise<{ enabled: boolean; disabledByWindows: boolean }>;
   setStartupEnabled(enabled: boolean): Promise<any>;
   reload(): Promise<unknown>;
-  reloadSkin(): Promise<unknown>;
+  reloadSkin(monitorId?: string | null): Promise<unknown>;
   openSettings(): Promise<unknown>;
   openLogs(): Promise<unknown>;
   exit(): Promise<unknown>;

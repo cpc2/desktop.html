@@ -15,7 +15,7 @@ desktop.html is full-trust. These APIs can open files, run programs, write files
 - `desktop.createBackup({ kind, skinId, reason })`
 - `desktop.restoreBackup(id)`
 - `desktop.reload()`
-- `desktop.reloadSkin()`
+- `desktop.reloadSkin(monitorId)` — every monitor when no id is given
 - `desktop.openSettings()`
 - `desktop.openLogs()`
 - `desktop.exit()`
@@ -37,12 +37,22 @@ These are available because settings is also HTML. Normal skins can call them, b
 - `desktop.activateSkin(skinId, entry)` — in per-monitor mode the skin goes on every monitor; otherwise selects single-monitor mode
 - `desktop.assignMonitorSkin(monitorId, skinId, entry)`
 - `desktop.clearMonitorSkin(monitorId)`
+- `desktop.arrangeMonitors({ [monitorId]: { skinId, entry } })` — decides what several monitors show in one step; the skin id `none` leaves a monitor to Windows' own desktop
 - `desktop.configureSpanning(skinId, { entry, monitors })`
 - `desktop.setMonitorMode(mode)`
 - `desktop.setStartupEnabled(enabled)`
 - `desktop.getStartupStatus()`
 - `desktop.openSkinFolder(skinId)`
 - `desktop.deleteSkin(skinId)` — moves the skin folder and its stored data to the Recycle Bin; fails while the skin is active or assigned to a monitor/spanning mode
+- `desktop.copySkin(skinId, id, name)` — starts a new skin from an installed one
+- `desktop.createSkin(id, template)`
+- `desktop.clearSkinStorage(skinId)` — backs up what the skin saved, then forgets it
+- `desktop.takeSkinPreviews(skinId)` — photographs the skins on the desktop, or one other skin by running it out of sight for a few seconds, muted and unable to change anything
+- `desktop.measurePerformance(seconds)` — the numbers behind `desktop-html perf`
+- `desktop.pickPath({ kind, title, extension })` — asks the user for a `folder` or a `file`; null when they cancel
+- `desktop.getDroppedPaths(files)` — the full paths of files dropped on the page from Explorer (`event.dataTransfer.files`), which a page cannot see by itself
+
+`getInstalledSkinDetails()` also lists skins that do not load, with the reason in `problem`, and gives each skin's `sizeBytes`, `storageBytes`, and `previews` (`{ screen, image, small, shipped, takenUtc }`)
 
 Valid monitor modes are `single-monitor`, `per-monitor`, and `spanning`.
 
@@ -51,6 +61,7 @@ Valid monitor modes are `single-monitor`, `per-monitor`, and `spanning`.
 - `desktop.getBackups()`
 - `desktop.createBackup({ kind, skinId, reason })`
 - `desktop.restoreBackup(id)`
+- `desktop.pruneBackups(keep)` — deletes all but the newest ones
 
 Backup kinds are `config`, `skin`, and `storage`. `skin` and `storage` backups require `skinId`.
 

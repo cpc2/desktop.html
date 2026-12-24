@@ -1,18 +1,22 @@
 namespace DesktopHtml.App;
 
-/// <summary>Serves the settings UI from SettingsPage.html, which is embedded
-/// into the executable.</summary>
-public static class SettingsPage
+/// <summary>The settings UI: the files in Settings/, embedded into the executable.</summary>
+internal static class SettingsPage
 {
-    // Read on demand: the settings window is rarely opened, so its page should not stay in memory.
-    public static string Html
+    private const string Prefix = "Settings/";
+
+    /// <summary>Writes the page to a folder and returns the file to open.</summary>
+    public static async Task<string> WriteAsync(string directory)
     {
-        get
+        Directory.CreateDirectory(directory);
+        var assembly = typeof(SettingsPage).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames().Where(name => name.StartsWith(Prefix, StringComparison.Ordinal)))
         {
-            using var stream = typeof(SettingsPage).Assembly.GetManifestResourceStream("DesktopHtml.App.SettingsPage.html")
-                ?? throw new InvalidOperationException("Embedded resource 'DesktopHtml.App.SettingsPage.html' is missing.");
-            using var reader = new StreamReader(stream);
-            return reader.ReadToEnd();
+            await using var source = assembly.GetManifestResourceStream(name)!;
+            await using var target = File.Create(Path.Combine(directory, name[Prefix.Length..]));
+            await source.CopyToAsync(target);
         }
+
+        return Path.Combine(directory, "index.html");
     }
 }

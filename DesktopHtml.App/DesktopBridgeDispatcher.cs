@@ -31,12 +31,23 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
 {
     private const int SlowCallMilliseconds = 100;
 
+    // What a skin may do while it is only being photographed. Anything else quietly does nothing.
+    private static readonly HashSet<string> LookOnlyMethods =
+    [
+        "getRuntimeInfo", "getVersion", "getCapabilities", "getConfig", "getInstalledSkins", "getInstalledSkinDetails",
+        "getMonitors", "getCurrentMonitor", "getVirtualDesktopBounds", "getWorkArea", "getStartupStatus", "log",
+        "exists", "readText", "readJson", "listDirectory", "listDesktopItems", "getIcon", "watch", "unwatch",
+        "storage.get", "storage.getAll", "httpFetch", "getSystemStats", "subscribeSystemStats", "unsubscribeSystemStats",
+        "media.getNowPlaying", "media.subscribe", "media.unsubscribe", "getLastError"
+    ];
+
     private readonly AppServices _services;
     private readonly AppPaths _paths;
     private readonly DesktopHtmlConfig _config;
     private readonly ResolvedSkin _activeSkin;
     private readonly IDesktopHostActions _hostActions;
     private readonly Func<MonitorSnapshot?>? _currentMonitorProvider;
+    private readonly bool _lookOnly;
     private readonly MonitorService _monitorService = new();
     private readonly FileSystemService _fileSystemService = new();
     private readonly SkinStorageService _skinStorageService;
@@ -64,8 +75,10 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
     public DesktopBridgeDispatcher(
         AppServices services,
         ResolvedSkin activeSkin,
-        Func<MonitorSnapshot?>? currentMonitorProvider = null)
+        Func<MonitorSnapshot?>? currentMonitorProvider = null,
+        bool lookOnly = false)
     {
+        _lookOnly = lookOnly;
         _services = services;
         _paths = services.Paths;
         _config = services.Config;
@@ -148,7 +161,7 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
         _statsTimer = null;
     }
 
-    public async Task<string> DispatchAsync(string requestJson)
+    public async Task<string> DispatchAsync(string requestJson, IReadOnlyList<string>? files = null)
     {
         BridgeRequest? request = null;
         try
@@ -160,7 +173,7 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
             }
 
             var started = Stopwatch.GetTimestamp();
-            var result = await ExecuteAsync(request).ConfigureAwait(false);
+            var result = await ExecuteAsync(request, files ?? []).ConfigureAwait(false);
             LogSuccess(request.Method, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             return CreateResponse(request.Id, result, null);
         }
@@ -230,8 +243,14 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
         }
     }
 
-    private Task<object?> ExecuteAsync(BridgeRequest request)
+    private Task<object?> ExecuteAsync(BridgeRequest request, IReadOnlyList<string> files)
     {
+        if (_lookOnly && (!LookOnlyMethods.Contains(request.Method)
+                || (request.Method == "httpFetch" && (GetOptionalString(request.Params, "method") ?? "GET").ToUpperInvariant() is not ("GET" or "HEAD"))))
+        {
+            return Task.FromResult<object?>(null);
+        }
+
         return request.Method switch
         {
             "getRuntimeInfo" => Task.FromResult<object?>(new RuntimeInfo(
@@ -252,18 +271,29 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
             "getBackups" => GetBackupsAsync(),
             "createBackup" => CreateBackupAsync(request.Params),
             "restoreBackup" => RestoreBackupAsync(request.Params),
+            "pruneBackups" => PruneBackupsAsync(request.Params),
             "installSkinFromFolder" => InstallSkinFromFolderAsync(request.Params),
             "activateSkin" => ActivateSkinAsync(request.Params),
             "assignMonitorSkin" => AssignMonitorSkinAsync(request.Params),
             "clearMonitorSkin" => ClearMonitorSkinAsync(request.Params),
             "configureSpanning" => ConfigureSpanningAsync(request.Params),
             "setMonitorMode" => SetMonitorModeAsync(request.Params),
+            "arrangeMonitors" => ArrangeMonitorsAsync(request.Params),
+            "takeSkinPreviews" => TakeSkinPreviewsAsync(request.Params),
+            "copySkin" => CopySkinAsync(request.Params),
+            "createSkin" => CreateSkinAsync(request.Params),
+            "clearSkinStorage" => ClearSkinStorageAsync(request.Params),
+            "measurePerformance" => MeasurePerformanceAsync(request.Params),
+            "pickPath" => PickPathAsync(request.Params),
+            "getDroppedPaths" => Task.FromResult<object?>(files.ToArray()),
             "setStartupEnabled" => SetStartupEnabledAsync(request.Params),
             "getStartupStatus" => Task.FromResult<object?>(GetStartupStatus()),
             "openSkinFolder" => OpenSkinFolderAsync(request.Params),
             "deleteSkin" => DeleteSkinAsync(request.Params),
             "reload" => HostActionAsync(_hostActions.ReloadSkinAsync),
-            "reloadSkin" => HostActionAsync(_hostActions.ReloadSkinAsync),
+            "reloadSkin" => HostActionAsync(GetOptionalString(request.Params, "monitorId") is { } monitorId
+                ? () => _hostActions.ReloadMonitorSkinAsync(monitorId)
+                : _hostActions.ReloadSkinAsync),
             "openSettings" => HostActionAsync(_hostActions.OpenSettingsAsync),
             "openLogs" => HostActionAsync(_hostActions.OpenLogsAsync),
             "exit" => HostActionAsync(_hostActions.ExitAsync),
@@ -339,12 +369,21 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
         "getBackups",
         "createBackup",
         "restoreBackup",
+        "pruneBackups",
         "installSkinFromFolder",
         "activateSkin",
         "assignMonitorSkin",
         "clearMonitorSkin",
         "configureSpanning",
         "setMonitorMode",
+        "arrangeMonitors",
+        "takeSkinPreviews",
+        "copySkin",
+        "createSkin",
+        "clearSkinStorage",
+        "measurePerformance",
+        "pickPath",
+        "getDroppedPaths",
         "setStartupEnabled",
         "getStartupStatus",
         "openSkinFolder",
@@ -506,24 +545,46 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
         return result;
     }
 
-    private async Task<object?> GetInstalledSkinDetailsAsync()
+    private async Task<object?> PruneBackupsAsync(JsonElement parameters)
     {
-        var skinStore = new SkinStore(_paths);
-        var skins = await skinStore.ListInstalledAsync().ConfigureAwait(false);
-        return new JsonArray(skins.Select(skin =>
-        {
-            var details = Json.ToNode(skin)!.AsObject();
-            details["skinPath"] = skinStore.GetSkinDirectory(skin.Id);
-            details["storageBytes"] = GetSkinStorageBytes(skin.Id);
-            return (JsonNode?)details;
-        }).ToArray());
+        var keep = GetOptionalInt32(parameters, "keep")
+            ?? throw new InvalidOperationException("pruneBackups requires a keep number.");
+        return await _backupService.PruneAsync(keep).ConfigureAwait(false);
     }
 
-    private long GetSkinStorageBytes(string skinId)
+    private async Task<object?> GetInstalledSkinDetailsAsync()
+    {
+        var validator = new SkinValidator();
+        var previews = new SkinPreviewStore(_paths);
+        var skins = new List<JsonObject>();
+        foreach (var directory in Directory.EnumerateDirectories(_paths.SkinsDirectory))
+        {
+            var result = await validator.ValidateAsync(directory).ConfigureAwait(false);
+            var id = Path.GetFileName(directory);
+            var details = result is { IsValid: true, Manifest: { } manifest }
+                ? Json.ToNode(manifest)!.AsObject()
+                // A skin broken by an edit still takes up a folder; say what is wrong with it.
+                : Json.Obj(
+                    ("id", id),
+                    ("name", string.IsNullOrWhiteSpace(result.Manifest?.Name) ? id : result.Manifest.Name),
+                    ("version", result.Manifest?.Version ?? ""),
+                    ("problem", string.Join("; ", result.Errors)));
+            details["skinPath"] = directory;
+            details["storageBytes"] = GetDirectoryBytes(Path.Combine(_paths.StorageDirectory, id));
+            details["sizeBytes"] = GetDirectoryBytes(directory);
+            details["previews"] = previews.Describe(id, directory);
+            skins.Add(details);
+        }
+
+        return new JsonArray(skins
+            .OrderBy(skin => skin["name"]!.GetValue<string>(), StringComparer.OrdinalIgnoreCase)
+            .ToArray<JsonNode?>());
+    }
+
+    private static long GetDirectoryBytes(string directory)
     {
         try
         {
-            var directory = Path.Combine(_paths.StorageDirectory, skinId);
             if (!Directory.Exists(directory))
             {
                 return 0;
@@ -603,6 +664,63 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
         return await SaveAndRefreshAsync(config, "monitor-mode").ConfigureAwait(false);
     }
 
+    private async Task<object?> ArrangeMonitorsAsync(JsonElement parameters)
+    {
+        var monitors = Json.Deserialize<Dictionary<string, MonitorSkinAssignment>>(parameters.GetProperty("monitors"))
+            ?? throw new InvalidOperationException("arrangeMonitors requires a monitors object.");
+        var config = await LoadConfigForMutationAsync().ConfigureAwait(false);
+        var primary = _monitorService.GetMonitors().FirstOrDefault(monitor => monitor.IsPrimary);
+        await new SkinStore(_paths).ArrangeAsync(config, monitors, primary?.Id).ConfigureAwait(false);
+        return await SaveAndRefreshAsync(config, "monitor-arrange").ConfigureAwait(false);
+    }
+
+    private async Task<object?> TakeSkinPreviewsAsync(JsonElement parameters)
+    {
+        await _hostActions.TakePreviewsAsync(GetOptionalString(parameters, "skinId")).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task<object?> CopySkinAsync(JsonElement parameters)
+    {
+        var store = new SkinStore(_paths);
+        var source = await store.ResolveAsync(GetRequiredString(parameters, "skinId"), null).ConfigureAwait(false);
+        var id = GetRequiredString(parameters, "id").Trim().ToLowerInvariant();
+        return await new SkinScaffoldService()
+            .CopyAsync(source.Directory, id, GetOptionalString(parameters, "name"), store.GetSkinDirectory(id))
+            .ConfigureAwait(false);
+    }
+
+    private async Task<object?> CreateSkinAsync(JsonElement parameters)
+    {
+        var id = GetRequiredString(parameters, "id").Trim().ToLowerInvariant();
+        return await new SkinScaffoldService()
+            .ScaffoldAsync(id, new SkinStore(_paths).GetSkinDirectory(id), GetOptionalString(parameters, "template") ?? "blank")
+            .ConfigureAwait(false);
+    }
+
+    private async Task<object?> ClearSkinStorageAsync(JsonElement parameters)
+    {
+        await _skinStorageService.ClearAsync(GetRequiredString(parameters, "skinId")).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task<object?> MeasurePerformanceAsync(JsonElement parameters)
+    {
+        var seconds = Math.Clamp(GetOptionalInt32(parameters, "seconds") ?? 2, 1, 30);
+        return await _hostActions.MeasureAsync(TimeSpan.FromSeconds(seconds)).ConfigureAwait(false);
+    }
+
+    private static async Task<object?> PickPathAsync(JsonElement parameters)
+    {
+        var owner = Win32.GetForegroundWindow();
+        _ = Win32.GetWindowThreadProcessId(owner, out var process);
+        return await FilePicker.PickAsync(
+            process == Environment.ProcessId ? owner : 0,
+            folder: GetOptionalString(parameters, "kind") != "file",
+            GetOptionalString(parameters, "title"),
+            GetOptionalString(parameters, "extension")).ConfigureAwait(false);
+    }
+
     private static object GetStartupStatus()
     {
         var startupService = new StartupService();
@@ -643,10 +761,17 @@ internal sealed class DesktopBridgeDispatcher : IDisposable
     {
         var skinId = GetRequiredString(parameters, "skinId");
         var config = await LoadConfigForMutationAsync().ConfigureAwait(false);
-        new SkinStore(_paths).Delete(
+        var store = new SkinStore(_paths);
+        var released = store.ReleaseLeftovers(config, skinId, _monitorService.GetMonitors().Select(monitor => monitor.Id));
+        store.Delete(
             config,
             skinId,
             onWarning: message => _ = _logService.WarningAsync("skins", message));
+        if (released)
+        {
+            await SaveAndRefreshAsync(config, "skin-delete").ConfigureAwait(false);
+        }
+
         return null;
     }
 

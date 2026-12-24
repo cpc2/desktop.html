@@ -8,6 +8,12 @@ internal sealed unsafe class WebViewEnvironment
     private const int CreateControllerSlot = 3;
     private const int BrowserVersionSlot = 5;
 
+    /// <summary>
+    /// Whoever awaits a WebView2 call goes on only after the callback has returned.
+    /// Closing a view from inside its own callback crashes the process.
+    /// </summary>
+    internal const TaskCreationOptions AfterCallback = TaskCreationOptions.RunContinuationsAsynchronously;
+
     private readonly ComPtr _environment;
 
     private WebViewEnvironment(ComPtr environment) => _environment = environment;
@@ -15,7 +21,7 @@ internal sealed unsafe class WebViewEnvironment
     /// <summary>Starts the browser. Must be called on the UI thread; completion arrives through its message loop.</summary>
     public static Task<WebViewEnvironment> CreateAsync(string userDataFolder)
     {
-        var completion = new TaskCompletionSource<WebViewEnvironment>();
+        var completion = new TaskCompletionSource<WebViewEnvironment>(AfterCallback);
         var callback = ComCallback.Create((hr, environment) =>
         {
             if ((int)hr < 0 || environment == 0)
@@ -55,7 +61,7 @@ internal sealed unsafe class WebViewEnvironment
 
     public Task<WebView> CreateWebViewAsync(nint window)
     {
-        var completion = new TaskCompletionSource<WebView>();
+        var completion = new TaskCompletionSource<WebView>(AfterCallback);
         var callback = ComCallback.Create((hr, controller) =>
         {
             if ((int)hr < 0 || controller == 0)
@@ -112,6 +118,9 @@ internal sealed unsafe class WebViewEnvironment
 internal sealed unsafe class WebView : IDisposable
 {
     private static readonly Guid Controller2 = new("c979903e-d4ca-4228-92eb-47ee3fa96eab");
+    private static readonly Guid Page8 = new("E9632730-6E1E-43AB-B7B8-7B2C9E62E094");
+    private static readonly Guid MessageArgs2 = new("06fc7ab7-c90c-4297-9389-33ca01cf6d5e");
+    private static readonly Guid MessageFile = new("f2c19559-6bc1-4583-a757-90021be9afec");
     private static readonly Guid Page19 = new("6921f954-79b0-437f-a997-c85811897c68");
 
     private readonly ComPtr _controller;
@@ -136,7 +145,7 @@ internal sealed unsafe class WebView : IDisposable
             char* json;
             if (((delegate* unmanaged<void*, char**, int>)(*(void***)args)[4])((void*)args, &json) >= 0)
             {
-                MessageReceived?.Invoke(ComPtr.TakeString(json));
+                MessageReceived?.Invoke(ComPtr.TakeString(json), GetFiles((void*)args));
             }
         });
     }
@@ -144,7 +153,9 @@ internal sealed unsafe class WebView : IDisposable
     public event Action<ulong>? NavigationStarting;
     public event Action<ulong>? NavigationCompleted;
     public event Action<WebViewFailure>? ProcessFailed;
-    public event Action<string>? MessageReceived;
+
+    /// <summary>A message from the page, and the paths of the files it attached.</summary>
+    public event Action<string, IReadOnlyList<string>>? MessageReceived;
 
     public bool IsAlive => _controller.IsAlive;
 
@@ -191,6 +202,15 @@ internal sealed unsafe class WebView : IDisposable
         }
     }
 
+    public void SetMuted(bool muted)
+    {
+        using var page = _page.TryQuery(Page8);
+        if (page is not null)
+        {
+            ((delegate* unmanaged<void*, int, int>)page.Slot(84))(page.Pointer, muted ? 1 : 0);
+        }
+    }
+
     public void Navigate(string uri) => CallWithString(5, uri, "Navigation failed");
 
     public void NavigateToString(string html) => CallWithString(6, html, "Navigation failed");
@@ -214,7 +234,7 @@ internal sealed unsafe class WebView : IDisposable
     /// <summary>Calls a Chrome DevTools Protocol method and returns its JSON result.</summary>
     public Task<string> CallDevToolsAsync(string method, string parametersJson)
     {
-        var completion = new TaskCompletionSource<string>();
+        var completion = new TaskCompletionSource<string>(WebViewEnvironment.AfterCallback);
         var callback = ComCallback.Create((hr, result) =>
         {
             var text = result == 0 ? "" : new string((char*)result);
@@ -256,6 +276,47 @@ internal sealed unsafe class WebView : IDisposable
         _page19?.Dispose();
         _page.Dispose();
         _controller.Dispose();
+    }
+
+    // Pages may not know where a dropped file is, but they can hand it over and the browser tells the host.
+    private static IReadOnlyList<string> GetFiles(void* args)
+    {
+        using var message = ComPtr.AddRef(args);
+        using var message2 = message.TryQuery(MessageArgs2);
+        void* view;
+        if (message2 is null
+            || ((delegate* unmanaged<void*, void**, int>)message2.Slot(6))(message2.Pointer, &view) < 0
+            || view is null)
+        {
+            return [];
+        }
+
+        using var objects = new ComPtr(view);
+        uint count;
+        if (((delegate* unmanaged<void*, uint*, int>)objects.Slot(3))(objects.Pointer, &count) < 0)
+        {
+            return [];
+        }
+
+        var paths = new List<string>();
+        for (uint i = 0; i < count; i++)
+        {
+            void* value;
+            if (((delegate* unmanaged<void*, uint, void**, int>)objects.Slot(4))(objects.Pointer, i, &value) < 0 || value is null)
+            {
+                continue;
+            }
+
+            using var item = new ComPtr(value);
+            using var file = item.TryQuery(MessageFile);
+            char* path;
+            if (file is not null && ((delegate* unmanaged<void*, char**, int>)file.Slot(3))(file.Pointer, &path) >= 0)
+            {
+                paths.Add(ComPtr.TakeString(path));
+            }
+        }
+
+        return paths;
     }
 
     private void Subscribe(int slot, ComCallback.Handler handler)

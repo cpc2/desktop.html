@@ -57,8 +57,14 @@ public sealed class SkinSettings
 
 public sealed class MonitorSkinAssignment
 {
+    /// <summary>In place of a skin id: leave this monitor to Windows' own desktop.</summary>
+    public const string Nothing = "none";
+
     public string? SkinId { get; set; }
     public string Entry { get; set; } = "index.html";
+
+    [JsonIgnore]
+    public bool IsNothing => string.Equals(SkinId, Nothing, StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class SpanningSkinAssignment

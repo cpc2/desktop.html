@@ -18,7 +18,7 @@ What it does:
 - Agent tools: screenshot, console output, JavaScript evaluation, and performance numbers of the running desktop from the command line.
 - CLI commands for status, placement diagnostics/reapply, monitor listing, monitor assignment, skin listing, skin validation, skin install, skin activation, version, and safe mode toggling.
 - Tray menu controls for settings, skin reload, safe mode, logs, and exit.
-- Internal HTML settings window for status, monitors, installed skins, skin install/activation, monitor assignment, spanning mode, startup/pause toggles, recent logs, reload, safe mode, and log access.
+- A settings window laid out like a light table: your screens on the wall as they look right now, every skin as a slide below. Drag a slide onto a screen, or stretch it across all of them. Pictures of every skin, undo for every change, a history that says what changed, live memory and processor use, and a readable log.
 - Current-user Windows startup registration through `desktop-html startup on|off`.
 
 ## Skins
@@ -33,6 +33,12 @@ What it does:
 They read your real Desktop, show something else on a second monitor, and stop drawing when nothing moves. Sampler, Vitrail, Counterweight and The Keeper work offline. Cut & Paste fetches fonts, headlines, weather and pictures; The Long Dog fetches headlines, weather, a picture and a market for its washing line, and any of it can be taken down. Pick one in the settings window or with `desktop-html skin activate desktop-html.vitrail`, or start your own from one with `skin scaffold my.skin --template vitrail`.
 
 An app update also updates bundled skins you haven't touched. Edited ones are left alone, and deleted ones stay deleted.
+
+## Settings
+
+![The settings window: two screens on a dark wall above a light table of skins](docs/site-assets/screenshots/settings.jpg)
+
+Double-click the tray icon to open it, or run `desktop-html open-settings`.
 
 ## Install
 

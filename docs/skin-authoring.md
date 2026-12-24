@@ -255,6 +255,10 @@ desktop-html skin console
 desktop-html perf
 ```
 
+## A Picture for the Settings Window
+
+The settings window shows every skin as a slide. It can photograph a skin itself, but until then it uses `preview.jpg` (or `.png`, `.webp`) from the skin folder, about 1280 × 720. Add `preview-second.jpg` if the skin shows something else on another monitor. Do not ship a picture of a real Desktop: it shows the names of someone's files.
+
 ## Agent Checklist
 
 Before handing a skin back:

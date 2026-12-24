@@ -224,6 +224,18 @@ internal static class DesktopBridgeBootstrap
     });
   }
 
+  // Dropped files: a page cannot read where they are, but the host can.
+  function callWithFiles(method, files) {
+    if (!chrome.webview.postMessageWithAdditionalObjects) {
+      return Promise.resolve([]);
+    }
+    const id = `call-${Date.now()}-${nextId++}`;
+    chrome.webview.postMessageWithAdditionalObjects({ id, method, params: {} }, files);
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+    });
+  }
+
   window.desktop = {
     getRuntimeInfo: () => call("getRuntimeInfo"),
     getVersion: () => call("getVersion"),
@@ -235,6 +247,7 @@ internal static class DesktopBridgeBootstrap
     getBackups: () => call("getBackups"),
     createBackup: options => call("createBackup", options || {}),
     restoreBackup: id => call("restoreBackup", { id }),
+    pruneBackups: keep => call("pruneBackups", { keep }),
     installSkinFromFolder: (path, options = {}) => call("installSkinFromFolder", { path, overwrite: !!options.overwrite }),
     activateSkin: (skinId, entry = null) => call("activateSkin", { skinId, entry }),
     assignMonitorSkin: (monitorId, skinId, entry = null) => call("assignMonitorSkin", { monitorId, skinId, entry }),
@@ -245,12 +258,20 @@ internal static class DesktopBridgeBootstrap
       monitors: options.monitors ?? []
     }),
     setMonitorMode: mode => call("setMonitorMode", { mode }),
+    arrangeMonitors: monitors => call("arrangeMonitors", { monitors }),
+    takeSkinPreviews: (skinId = null) => call("takeSkinPreviews", { skinId }),
+    copySkin: (skinId, id, name = null) => call("copySkin", { skinId, id, name }),
+    createSkin: (id, template = "blank") => call("createSkin", { id, template }),
+    clearSkinStorage: skinId => call("clearSkinStorage", { skinId }),
+    measurePerformance: (seconds = 2) => call("measurePerformance", { seconds }),
+    pickPath: (options = {}) => call("pickPath", options),
+    getDroppedPaths: files => callWithFiles("getDroppedPaths", [...files]),
     setStartupEnabled: enabled => call("setStartupEnabled", { enabled }),
     getStartupStatus: () => call("getStartupStatus"),
     openSkinFolder: skinId => call("openSkinFolder", { skinId }),
     deleteSkin: skinId => call("deleteSkin", { skinId }),
     reload: () => call("reload"),
-    reloadSkin: () => call("reloadSkin"),
+    reloadSkin: (monitorId = null) => call("reloadSkin", { monitorId }),
     openSettings: () => call("openSettings"),
     openLogs: () => call("openLogs"),
     exit: () => call("exit"),

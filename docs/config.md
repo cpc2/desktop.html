@@ -49,6 +49,8 @@ desktop-html config get --json
 }
 ```
 
+`skins.perMonitor` maps monitor ids to `{ "skinId", "entry" }`. The skin id `none` leaves that monitor to Windows' own desktop. Monitors that are not listed show `activeSkinId`.
+
 `performance` decides when skins draw:
 
 - `pauseWhenFullscreenAppActive`: stop drawing a skin while other windows hide it completely, whether by one fullscreen or maximized window or several. Scripts keep running and events keep arriving; only frames stop. The skin draws again as soon as part of it shows.

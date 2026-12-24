@@ -46,6 +46,8 @@ internal static unsafe class Win32
     public const uint WsClipChildren = 0x02000000;
     public const uint WsOverlappedWindow = 0x00CF0000;
     public const uint WsExToolWindow = 0x00000080;
+    public const uint WsExNoActivate = 0x08000000;
+    public const int SwShowNoActivate = 4;
     public const uint WsExLayered = 0x00080000;
     public const uint WsExTransparent = 0x00000020;
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -16,8 +17,11 @@ internal sealed class SkinWindow : WebViewWindow
     private const nint HwndBottom = 1;
     private const int MaxConsoleEntries = 500;
 
+    private static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(5);
+
     private readonly DesktopPlacementService _placement;
     private readonly Queue<ConsoleEntry> _console = new();
+    private long _readySince;
     private bool _rendering = true;
     private int _keepRendering;
     private double? _frameRate;
@@ -183,16 +187,35 @@ internal sealed class SkinWindow : WebViewWindow
     }
 
     /// <summary>Captures what the skin draws, even while other windows cover it.</summary>
-    public async Task<byte[]> CaptureScreenshotAsync()
+    public Task<byte[]> CaptureScreenshotAsync() => WhileRenderingAsync(async () =>
     {
-        var view = RequireView();
+        var response = await RequireView().CallDevToolsAsync("Page.captureScreenshot", """{"format":"png"}""");
+        using var document = JsonDocument.Parse(response);
+        return document.RootElement.GetProperty("data").GetBytesFromBase64();
+    });
+
+    /// <summary>Photographs the skin for the settings window, even while other windows cover it.</summary>
+    public Task<SkinPicture> PhotographAsync() => WhileRenderingAsync(async () =>
+    {
+        // A page that has only just loaded is still blank, or halfway through its entrance.
+        var asked = Stopwatch.GetTimestamp();
+        while (Handle != 0
+            && Stopwatch.GetElapsedTime(_readySince == 0 ? asked : _readySince) is var age
+            && age < SettleTime)
+        {
+            await Task.Delay(SettleTime - age);
+        }
+
+        return await TakePictureAsync();
+    });
+
+    private async Task<T> WhileRenderingAsync<T>(Func<Task<T>> capture)
+    {
         _keepRendering++;
         try
         {
             ApplyRendering();
-            var response = await view.CallDevToolsAsync("Page.captureScreenshot", """{"format":"png"}""");
-            using var document = JsonDocument.Parse(response);
-            return document.RootElement.GetProperty("data").GetBytesFromBase64();
+            return await capture();
         }
         finally
         {
@@ -229,6 +252,7 @@ internal sealed class SkinWindow : WebViewWindow
 
     protected override void OnPageReady()
     {
+        _readySince = Stopwatch.GetTimestamp();
         PostFrameRate();
         if (_freezeAnimations)
         {

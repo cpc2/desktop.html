@@ -23,7 +23,11 @@ When generating a skin:
 
 ## Third-Party Skins
 
-Only install skins from sources you trust. The settings UI shows a warning before installing or activating skins, but v1 does not sandbox skins.
+Only install skins from sources you trust. The settings window says so before it adds one, but v1 does not sandbox skins.
+
+## Pictures of Skins
+
+The settings window shows what each skin looks like on your own Desktop. Those pictures stay in `%AppData%\desktop-html\previews`. Skins that are on a screen are photographed while the window is open; any other skin only runs when you ask for its picture. It then runs out of sight for a few seconds, muted, and can read and make web requests as usual but not open, run, write, or change anything.
 
 ## Safe Mode
 

@@ -53,6 +53,51 @@ public sealed class SkinScaffoldService(string? bundledSkins = null)
         return new SkinScaffoldResult(normalizedId, normalizedTemplate, fullDirectory, names.Union(files.Keys).ToArray());
     }
 
+    /// <summary>Starts a new skin from an installed one: the same files under another id, plus the notes for whoever edits it.</summary>
+    public async Task<SkinScaffoldResult> CopyAsync(
+        string sourceDirectory,
+        string skinId,
+        string? name,
+        string targetDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedId = NormalizeSkinId(skinId);
+        var fullDirectory = Path.GetFullPath(targetDirectory);
+        if (Directory.Exists(fullDirectory))
+        {
+            throw new InvalidOperationException($"There is already a skin called {normalizedId}.");
+        }
+
+        var manifest = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(Path.Combine(sourceDirectory, "manifest.json"), cancellationToken).ConfigureAwait(false),
+            Json.Info<SkinManifest>(Json.Lenient))!;
+        var original = manifest.Id;
+        manifest.Id = normalizedId;
+        manifest.Name = string.IsNullOrWhiteSpace(name) ? ToDisplayName(normalizedId) : name.Trim();
+        manifest.Version = "0.1.0";
+
+        SkinStore.CopyDirectory(sourceDirectory, fullDirectory);
+        foreach (var (file, contents) in new[]
+                 {
+                     ("manifest.json", Json.Serialize(manifest, indented: true) + Environment.NewLine),
+                     ("desktop.d.ts", ReadResource("desktop.d.ts")),
+                     ("AGENTS.md", ReadResource("AGENTS.md"))
+                 })
+        {
+            if (file == "AGENTS.md" && File.Exists(Path.Combine(fullDirectory, file)))
+            {
+                continue; // the skin came with its own
+            }
+
+            await File.WriteAllTextAsync(Path.Combine(fullDirectory, file), contents, cancellationToken).ConfigureAwait(false);
+        }
+
+        var files = Directory.EnumerateFiles(fullDirectory, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(fullDirectory, file))
+            .ToArray();
+        return new SkinScaffoldResult(normalizedId, original, fullDirectory, files);
+    }
+
     private static string ReadResource(string name)
     {
         using var stream = typeof(SkinScaffoldService).Assembly.GetManifestResourceStream(name)
