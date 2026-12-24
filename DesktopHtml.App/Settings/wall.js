@@ -60,8 +60,8 @@ const Wall = {
   caption(monitor, off) {
     const shown = off ? null : Desk.showing(monitor);
     const skin = shown && Desk.skin(shown.skinId);
-    return h("div.caption", {},
-      Desk.monitors.length > 1 ? digit(monitor.number) : null,
+    return h(shown ? "div.caption" : "div.caption.off", {},
+      Desk.monitors.length > 1 ? plate(monitor.number) : null,
       h("div", {},
         h("strong", {}, skin?.name || (shown ? shown.skinId : off ? "No skin" : "Nothing")),
         h("span", {}, `${sentence(monitor.label)}${shown?.stretched ? ", stretched" : ""}`)),

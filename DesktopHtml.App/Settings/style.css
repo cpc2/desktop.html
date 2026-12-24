@@ -1,7 +1,7 @@
 /* A light table in a dark room. Your screens are projected on the wall; the
    skins are slides on the glass. Opaque things on lit glass look darker than
-   the glass does, so mounts are grey and pictures glow. One colour of wax
-   pencil, and it always means "this is what you chose". */
+   the glass does, so mounts are grey and pictures glow. One colour, yellow,
+   and it always means "this is what you chose". */
 
 :root {
   --face: Bahnschrift, "Segoe UI Variable Text", "Segoe UI", sans-serif;
@@ -20,8 +20,9 @@
   --ink: #161a19;
   --dim: #505b57;
   --line: #c2cbc7;
-  --film: #221a17;
-  --wax: #cf2a14;
+  --film: #1f2324;
+  --yellow: #ffd60a;
+  --on-yellow: #161a19;
   --go: #161a19;
   --go-ink: #f6faf8;
   --shade: rgba(30, 45, 40, .28);
@@ -38,8 +39,7 @@
   --ink: #e9efed;
   --dim: #a3afab;
   --line: #414b4e;
-  --film: #161110;
-  --wax: #ff6245;
+  --film: #121516;
   --go: #e9efed;
   --go-ink: #161a19;
   --shade: rgba(0, 0, 0, .45);
@@ -82,18 +82,18 @@ button:active:not(:disabled) { translate: 0 1px; }
 button:disabled { opacity: .5; cursor: default; }
 button.go { background: var(--go); border-color: var(--go); color: var(--go-ink); font-weight: 600; }
 button.go:hover:not(:disabled) { background: color-mix(in srgb, var(--go), var(--glass) 18%); }
-button.danger { color: var(--wax); }
 button.bare { min-height: 30px; padding: 4px 6px; background: none; border-color: transparent; }
 button.bare:hover:not(:disabled) { border-color: currentColor; }
 
-:focus-visible { outline: 2px solid var(--wax); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#wall :focus-visible, #note :focus-visible { outline-color: var(--wall-ink); }
 #glass:focus { outline: none; }
 
 .pick { display: inline-flex; }
 .pick button { border-radius: 0; margin-left: -1px; min-width: 52px; }
 .pick button:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
 .pick button:last-child { border-radius: 0 3px 3px 0; }
-.pick button[aria-pressed="true"] { background: var(--go); border-color: var(--go); color: var(--go-ink); z-index: 1; }
+.pick button[aria-pressed="true"] { background: var(--yellow); border-color: var(--yellow); color: var(--on-yellow); font-weight: 600; z-index: 1; }
 
 .search { position: relative; display: flex; align-items: center; }
 .search .icon { position: absolute; left: 8px; color: var(--dim); pointer-events: none; }
@@ -101,15 +101,15 @@ button.bare:hover:not(:disabled) { border-color: currentColor; }
   width: 170px; height: 32px; padding: 0 8px 0 32px;
   border: 1px solid var(--mount-rim); border-radius: 3px; background: var(--sheet);
 }
-.search input:focus { outline: 2px solid var(--wax); outline-offset: 0; }
+.search input:focus { outline: 2px solid var(--ink); outline-offset: 0; }
 ::placeholder { color: var(--dim); opacity: 1; }
 
-/* ---- wax pencil ---- */
-
-.wax { fill: none; stroke: var(--wax); stroke-linecap: round; stroke-linejoin: round; filter: url(#wax); overflow: visible; }
-.digit { width: 20px; height: 24px; stroke-width: 3.4; filter: none; }
-.tick { width: 24px; height: 22px; stroke-width: 3.6; }
-.loop { position: absolute; inset: 0; width: 100%; height: 100%; stroke-width: 5; pointer-events: none; }
+/* The number of a screen, on a plate shaped like one. */
+.plate {
+  display: grid; place-items: center; flex: none; width: 32px; height: 20px; border-radius: 2px;
+  background: var(--yellow); color: var(--on-yellow);
+  font-size: 14px; font-weight: 700; line-height: 1;
+}
 
 /* ---- the wall ---- */
 
@@ -147,15 +147,15 @@ button.bare:hover:not(:disabled) { border-color: currentColor; }
   filter: blur(26px) saturate(1.3); opacity: .5;
   pointer-events: none;
 }
-.screen.over .picture { box-shadow: 0 0 0 4px var(--wax); }
+.screen.over .picture { box-shadow: 0 0 0 4px var(--yellow); }
 
-.captions { display: flex; gap: 16px; max-width: 94vw; width: max(var(--n) * 230px, min(62vw, var(--tall) * var(--w) / var(--h))); margin-top: 9px; }
+.captions { display: flex; gap: 16px; max-width: 94vw; width: max(var(--n) * 285px, min(62vw, var(--tall) * var(--w) / var(--h))); margin-top: 9px; }
 .caption { flex: 1 1 0; display: flex; align-items: center; gap: 9px; min-width: 0; }
-.caption .digit { width: 22px; height: 27px; flex: none; --wax: #ff6245; }
+.caption.off .plate { background: #3a4344; color: var(--wall-ink); }
 .caption div { flex: 0 1 auto; min-width: 0; margin-right: auto; }
-.caption strong, .caption span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.caption strong, .caption div span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
 .caption strong { font-weight: 600; }
-.caption span { color: var(--wall-dim); font-size: 12.5px; }
+.caption div span { color: var(--wall-dim); font-size: 12.5px; }
 .caption button, .meter .bare { color: var(--wall-dim); }
 .caption button:hover { color: var(--wall-ink); }
 .caption button.bare { padding: 4px; }
@@ -167,7 +167,7 @@ button.bare:hover:not(:disabled) { border-color: currentColor; }
 }
 .carrying .stretch { display: grid; }
 .carrying .captions { visibility: hidden; }
-.stretch.over { border: 2px solid #ff6245; }
+.stretch.over { border: 2px solid var(--yellow); }
 
 .meter { display: grid; justify-items: end; align-content: start; gap: 4px; text-align: right; font-size: 13px; }
 .meter dl { display: flex; gap: 12px; }
@@ -218,22 +218,20 @@ button.bare:hover:not(:disabled) { border-color: currentColor; }
   display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; padding: 0;
   border: 0; border-radius: 2px;
   background: var(--film) center / cover no-repeat;
-  color: #cbb9ad; font-size: 13px;
+  color: #aab3b0; font-size: 13px;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35);
 }
 .film:active { translate: none !important; }
 
-.mount { padding: 7px 2px 9px; line-height: 1.3; }
+.mount { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 7px 2px 9px; line-height: 1.3; }
 .mount strong { display: block; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mount span { display: block; font-size: 12.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.mount span { margin-right: calc(var(--marks) * 43px); }
-
-.marks { position: absolute; inset: -7px -8px; pointer-events: none; }
-.marks.struck { inset: 8px 8px 56px; }
-.numbers { position: absolute; right: 16px; bottom: 13px; display: flex; align-items: center; gap: 4px; padding-left: 8px; background: var(--mount); }
-.numbers .digit { width: 21px; height: 25px; }
-.numbers .plus { width: 14px; height: 20px; }
+.mount > span { display: block; font-size: 12.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mount > strong, .mount > span { grid-column: 1; }
+.slide.up { background: var(--yellow); color: var(--on-yellow); box-shadow: 0 0 0 1px rgba(0, 0, 0, .22), 0 2px 5px var(--shade); }
+.slide.up .mount > span { color: #4a4210; }
+.slide.up .plate { background: var(--on-yellow); color: var(--yellow); }
+.slide.broken strong { color: var(--dim); }
+.plates { grid-area: 1 / 2 / 3; display: flex; gap: 4px; padding-left: 10px; }
 
 .put {
   position: absolute; right: 16px; bottom: 60px; display: flex; align-items: center;
@@ -256,7 +254,7 @@ button.bare:hover:not(:disabled) { border-color: currentColor; }
   border: 14px solid var(--mount); border-radius: 5px; background: var(--film);
   box-shadow: 0 0 0 1px var(--mount-rim), 0 5px 14px var(--shade);
 }
-.large.empty { display: grid; width: 100%; aspect-ratio: 16 / 9; place-items: center; color: #cbb9ad; padding: 20px; text-align: center; }
+.large.empty { display: grid; width: 100%; aspect-ratio: 16 / 9; place-items: center; color: #aab3b0; padding: 20px; text-align: center; }
 .large img { display: block; max-width: 100%; max-height: max(300px, 74vh); }
 .loupe {
   position: absolute; left: 0; top: 0; width: 210px; height: 210px; border-radius: 50%;
@@ -274,7 +272,7 @@ button.bare:hover:not(:disabled) { border-color: currentColor; }
 .facts h1 { font-size: 30px; font-weight: 600; line-height: 1.1; text-wrap: balance; }
 .facts .by { margin-top: 4px; color: var(--dim); }
 .facts .about { margin-top: 12px; user-select: text; }
-.facts .trouble { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--wax); user-select: text; overflow-wrap: anywhere; }
+.facts .trouble { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--ink); user-select: text; overflow-wrap: anywhere; }
 .facts section { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
 .facts ul { list-style: none; margin: 6px 0 8px; color: var(--dim); }
 .facts .row { margin-top: 12px; }
@@ -288,7 +286,7 @@ select { min-width: 0; flex: 1; height: 32px; padding: 0 6px; background: var(--
 .minimap { position: relative; width: min(100%, calc(74px * var(--w) / var(--h))); aspect-ratio: var(--w) / var(--h); margin-top: 12px; }
 .minimap button { position: absolute; padding: 0; min-height: 0; border: 2px solid var(--glass); outline: 1px solid var(--mount-rim); outline-offset: -2px; border-radius: 0; background: var(--sheet); font-size: 17px; font-weight: 600; }
 .minimap button:hover { outline: 2px solid var(--ink); }
-.minimap .loop { inset: 5px 8px; width: calc(100% - 16px); height: calc(100% - 10px); stroke-width: 3.5; }
+.minimap button[aria-pressed="true"] { background: var(--yellow); color: var(--on-yellow); outline-color: rgba(0, 0, 0, .3); }
 
 /* ---- behavior, history, log: paper on the glass ---- */
 
@@ -306,10 +304,12 @@ label.rule { cursor: pointer; }
 .rule:last-child { border-bottom: 0; }
 .rule input { position: absolute; opacity: 0; pointer-events: none; }
 .tickbox { position: relative; flex: none; width: 21px; height: 21px; border: 1.5px solid var(--ink); }
-.tickbox .tick { position: absolute; left: 0; bottom: 1px; width: 29px; height: 27px; display: none; }
-.rule input:checked + .tickbox .tick { display: block; }
+.tickbox .icon { display: none; stroke-width: 2.4; color: var(--on-yellow); }
+.rule input:checked + .tickbox { background: var(--yellow); }
+[data-lamp="off"] .rule input:checked + .tickbox { border-color: var(--yellow); }
+.rule input:checked + .tickbox .icon { display: block; }
 label.rule:hover .tickbox { box-shadow: 0 0 0 3px var(--line); }
-.rule input:focus-visible + .tickbox { outline: 2px solid var(--wax); outline-offset: 3px; }
+.rule input:focus-visible + .tickbox { outline: 2px solid var(--ink); outline-offset: 3px; }
 .words { flex: 1; min-width: 0; }
 .words strong { display: block; font-weight: 600; font-size: 14.5px; }
 .words span { display: block; color: var(--dim); max-width: 62ch; }
@@ -336,7 +336,7 @@ time { color: var(--dim); font-variant-numeric: tabular-nums; }
 .entry em { font-style: normal; color: var(--dim); }
 .entry span { display: block; }
 .entry small { display: block; font: 12px/1.5 var(--code); color: var(--dim); }
-.entry.bad time { color: var(--wax); }
+.entry.bad time { color: var(--ink); font-weight: 600; }
 
 /* ---- over everything ---- */
 
@@ -348,7 +348,7 @@ time { color: var(--dim); font-variant-numeric: tabular-nums; }
   user-select: text; overflow-wrap: anywhere;
 }
 #note.shown { opacity: 1; translate: -50% 0; pointer-events: auto; }
-#note.bad { box-shadow: 0 0 0 2px #ff6245, 0 6px 20px rgba(0, 0, 0, .4); }
+#note.bad { box-shadow: 0 0 0 2px #e9efed, 0 6px 20px rgba(0, 0, 0, .4); }
 #note button { min-height: 28px; background: none; border-color: #8e9996; color: inherit; }
 
 #ask { width: min(460px, 92vw); padding: 24px 26px; border: 0; border-radius: 3px; background: var(--sheet); color: var(--ink); box-shadow: 0 12px 50px rgba(0, 0, 0, .55); }
@@ -367,7 +367,7 @@ time { color: var(--dim); font-variant-numeric: tabular-nums; }
 #dropzone {
   position: fixed; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 6px;
   background: rgba(12, 15, 15, .82); color: #e9efed; font-size: 26px; font-weight: 600; pointer-events: none;
-  box-shadow: inset 0 0 0 6px #ff6245;
+  box-shadow: inset 0 0 0 6px var(--yellow);
 }
 #dropzone small { font-size: 15px; font-weight: 400; }
 

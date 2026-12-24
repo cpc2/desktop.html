@@ -59,7 +59,7 @@ const Rules = {
   box(name, about, on, change) {
     return h("label.rule", {},
       h("input", { type: "checkbox", checked: !!on, onchange: event => attempt(() => change(event.target.checked)) }),
-      h("span.tickbox", {}, tick()),
+      h("span.tickbox", {}, icon("check")),
       h("div.words", {}, h("strong", {}, name), h("span", {}, about)));
   },
 

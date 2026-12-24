@@ -46,50 +46,14 @@ const ICONS = {
   copy: "M7 7V3.5h9.5V13H13M3.5 7H13v9.5H3.5z",
   broom: "M11 3v6M6.5 9h9l1 7.5h-11zM9 12.5v4M12.5 12.5v4",
   trash: "M4 5.8h12M8 5.8V3.8h4v2M5.4 5.8l.8 10.7h7.6l.8-10.7",
+  check: "M4 10.5l4 4 8-9",
   agent: "M3.5 4.5h13v8.5H9l-3.5 3v-3h-2zM7 8.7h6"
 };
 
 const icon = name => svg(`<path d="${ICONS[name]}"/>`, "0 0 20 20", "icon");
 
-/* ---- marks in red wax pencil: always "this is what you chose" ---- */
-
-const LOOPS = [
-  "M60 2C24-2 1 14 2 51c1 37 28 48 56 46 30-2 41-20 40-52C97 13 76 2 42 6",
-  "M38 3C12 4 1 26 2 54c2 34 26 44 54 43 28-1 43-16 42-49C97 14 72 0 34 4",
-  "M66 4C34-3 3 6 2 47c-1 38 22 51 52 50 32 0 45-14 44-48C97 16 82 3 50 3"
-];
-
-const DIGITS = {
-  1: "M7 7l6-5v20", 2: "M4 7c1-7 12-6 11 1C14 13 5 16 4 21l12-1", 3: "M4 4c5-4 12 0 10 4-1 3-5 3-6 3 5-1 9 2 7 7-2 4-9 5-12 1",
-  4: "M11 2L3 14h14M12 8v14", 5: "M15 3H6L5 11c5-3 11 0 10 6-1 5-8 6-11 3", 6: "M13 2C6 6 3 12 4 17c1 5 10 6 11 0 1-6-8-7-11-1"
-};
-
-/* Around a whole slide: a quick rounded box whose end runs past its start. */
-const BOXES = [
-  "M22 3C50 .5 80 1 93 3.5c5 3 5 20 5 46 0 27-1 41-5 45-10 4-70 4-87 1-4-3-4.5-18-4.5-45C1.5 24 2 9 6 4.5 12 1.5 28 .5 41 4",
-  "M70 2C45 0 18 1 7 4 2 8 2 24 2 50c0 28 1 40 5 44 12 4 72 5 86 1 5-4 5-20 5-46 0-24 0-40-5-44C86 1.5 72 .5 56 5",
-  "M12 5C30 1 76 .5 92 4c6 4 6 22 6 45 0 26-1 42-6 46-14 4-74 3-85-1C2 90 2 74 2 50 2 26 3 12 6 6 11 1 22 1 34 2.5"
-];
-
-const loop = seed => svg(`<path vector-effect="non-scaling-stroke" d="${LOOPS[seed % LOOPS.length]}"/>`, "0 0 100 100", "wax loop");
-loop.of = seed => {
-  const mark = loop(seed);
-  mark.setAttribute("preserveAspectRatio", "none");
-  return mark;
-};
-loop.around = seed => {
-  const mark = svg(`<path vector-effect="non-scaling-stroke" d="${BOXES[seed % BOXES.length]}"/>`, "0 0 100 100", "wax loop");
-  mark.setAttribute("preserveAspectRatio", "none");
-  return mark;
-};
-const plus = () => svg('<path d="M3 12h11M8.5 6.5v11"/>', "0 0 17 24", "wax digit plus");
-const digit = number => svg(`<path d="${DIGITS[number] || DIGITS[1]}"/>`, "0 0 20 24", "wax digit");
-const cross = () => {
-  const mark = svg('<path vector-effect="non-scaling-stroke" d="M6 8C34 30 66 66 95 93M93 6C70 32 34 62 5 95"/>', "0 0 100 100", "wax loop");
-  mark.setAttribute("preserveAspectRatio", "none");
-  return mark;
-};
-const tick = () => svg('<path d="M2 11c3 2 4 5 6 9C10 12 15 5 23 1"/>', "0 0 24 22", "wax tick");
+/** The number of a screen, on a plate shaped like one. */
+const plate = number => h("span.plate", {}, String(number));
 
 /* ---- words ---- */
 

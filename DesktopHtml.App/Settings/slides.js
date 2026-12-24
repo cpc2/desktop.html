@@ -48,10 +48,10 @@ const Slides = {
     glass.append(h("div.slides", {}, found.map((item, i) => this.slide(item, i))));
   },
 
-  slide(skin, i) {
+  slide(skin) {
     const on = Desk.monitorsWith(skin.id);
     const picture = mainPicture(skin);
-    const node = h("article.slide", { data: { id: skin.id }, draggable: !skin.problem, vars: { marks: Desk.monitors.length > 1 ? on.length : 0 } },
+    const node = h(`article.slide${on.length ? ".up" : ""}${skin.problem ? ".broken" : ""}`, { data: { id: skin.id }, draggable: !skin.problem },
       h("button.film", {
         style: picture ? { backgroundImage: `url("${picture.small}")` } : {},
         "aria-label": `${skin.name}${on.length ? `, on ${list(on.map(m => m.label))}` : ""}`,
@@ -59,9 +59,8 @@ const Slides = {
       }, picture ? null : h("span", {}, this.shooting === skin.id ? "Taking its picture\u2026" : skin.problem ? "Does not load" : "No picture yet")),
       h("div.mount", {},
         h("strong", {}, skin.name),
-        h("span", { title: skin.problem || skin.description || "" }, skin.problem || skin.description || skin.id)),
-      on.length ? h("div.marks", {}, loop.around(i), Desk.monitors.length > 1 ? h("div.numbers", {}, on.map((m, n) => [n ? plus() : null, digit(m.number)])) : null) : null,
-      skin.problem ? h("div.marks.struck", {}, cross()) : null,
+        h("span", { title: skin.problem || skin.description || "" }, skin.problem || skin.description || skin.id),
+        on.length && Desk.monitors.length > 1 ? h("div.plates", {}, on.map(m => plate(m.number))) : null),
       skin.problem ? null : h("div.put", {}, this.places(skin, "Put on ")));
 
     node.addEventListener("dragstart", event => {
@@ -209,7 +208,7 @@ const Slides = {
     const left = Math.min(...monitors.map(m => m.bounds.left)), top = Math.min(...monitors.map(m => m.bounds.top));
     const width = Math.max(...monitors.map(m => m.bounds.left + m.bounds.width)) - left;
     const height = Math.max(...monitors.map(m => m.bounds.top + m.bounds.height)) - top;
-    return h("div.minimap", { vars: { w: width, h: height } }, monitors.map((monitor, i) => {
+    return h("div.minimap", { vars: { w: width, h: height } }, monitors.map(monitor => {
       const shown = Desk.showing(monitor)?.skinId === skin.id;
       return h("button", {
         "aria-pressed": String(shown),
@@ -220,7 +219,7 @@ const Slides = {
           width: `${monitor.bounds.width / width * 100}%`, height: `${monitor.bounds.height / height * 100}%`
         },
         onclick: () => attempt(() => Desk.place(shown ? null : skin.id, monitor.id))
-      }, h("span", {}, String(monitor.number)), shown ? loop.of(i) : null);
+      }, String(monitor.number));
     }));
   },
 
